@@ -221,7 +221,7 @@ void UIIpPanelPage::create_row(lv_obj_t *parent, int visual_row, size_t index, b
     if (address) {
     lv_label_set_text(address, info.address.c_str());
     lv_obj_set_pos(address, 96, 2);
-    lv_obj_set_width(address, 130);
+    lv_obj_set_width(address, 165);
     lv_label_set_long_mode(address, LV_LABEL_LONG_CLIP);
     lv_obj_set_style_text_color(address, lv_color_hex(selected ? 0xFFFFFF : 0xCCCCCC),
                                 LV_PART_MAIN | LV_STATE_DEFAULT);
@@ -231,10 +231,10 @@ void UIIpPanelPage::create_row(lv_obj_t *parent, int visual_row, size_t index, b
     lv_obj_t *netmask = lv_label_create(row);
     if (netmask) {
     lv_label_set_text(netmask, info.netmask.c_str());
-    lv_obj_set_pos(netmask, 96, 17);
-    lv_obj_set_width(netmask, 130);
+    lv_obj_set_pos(netmask, 20, 19);
+    lv_obj_set_width(netmask, 290);
     lv_label_set_long_mode(netmask, LV_LABEL_LONG_CLIP);
-    lv_obj_set_style_text_color(netmask, lv_color_hex(0x555555), LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_text_color(netmask, lv_color_hex(0xA3B7C5), LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_text_font(netmask, &lv_font_montserrat_10, LV_PART_MAIN | LV_STATE_DEFAULT);
     }
 

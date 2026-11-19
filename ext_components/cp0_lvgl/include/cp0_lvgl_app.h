@@ -38,6 +38,7 @@ typedef struct {
     char security[32];
     int in_use;
     int saved;
+    int frequency_mhz;
 } cp0_wifi_ap_t;
 
 typedef struct {

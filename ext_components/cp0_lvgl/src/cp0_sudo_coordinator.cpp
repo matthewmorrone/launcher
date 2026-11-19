@@ -95,10 +95,17 @@ std::vector<Action> Coordinator::start_next_locked(int64_t now_ms)
             continue;
         }
         current_ = request;
-        request->state = State::PROMPT;
-        request->deadline_ms = request->auth_timeout_ms > 0
-            ? now_ms + request->auth_timeout_ms : 0;
-        actions.push_back({ActionType::SHOW_PROMPT, request});
+        if (request->auth_timeout_ms < 0) {
+            request->state = State::RUNNING;
+            request->authentication_complete = true;
+            request->deadline_ms = 0;
+            actions.push_back({ActionType::START_WORKER, request});
+        } else {
+            request->state = State::PROMPT;
+            request->deadline_ms = request->auth_timeout_ms > 0
+                ? now_ms + request->auth_timeout_ms : 0;
+            actions.push_back({ActionType::SHOW_PROMPT, request});
+        }
     }
     return actions;
 }

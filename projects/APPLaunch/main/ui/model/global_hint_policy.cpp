@@ -7,8 +7,15 @@
 #include "global_hint_policy.hpp"
 
 #include "input_keys.h"
+#include "keyboard_input.h"
 
 #include <cstring>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <mutex>
+#include <cstdio>
 
 #ifndef KEY_RIGHTSHIFT
 #define KEY_RIGHTSHIFT 54
@@ -46,6 +53,56 @@
 
 namespace {
 
+std::mutex binding_mutex;
+std::map<int, GlobalHintBinding> custom_bindings;
+bool bindings_loaded = false;
+
+std::string binding_path()
+{
+    const char *home = std::getenv("HOME");
+    return std::string(home ? home : "/home/pi") + "/.config/cardputerzero/shortcuts.conf";
+}
+
+void load_bindings_locked()
+{
+    if (bindings_loaded) return;
+    bindings_loaded = true;
+    std::ifstream input(binding_path());
+    int action = 0;
+    GlobalHintBinding binding;
+    while (input >> action >> binding.key_code >> binding.modifiers >> binding.symbol_name) {
+        binding.configured = true;
+        custom_bindings[action] = binding;
+    }
+}
+
+bool save_bindings_locked()
+{
+    const std::string path = binding_path();
+    std::error_code error;
+    std::filesystem::create_directories(std::filesystem::path(path).parent_path(), error);
+    if (error) return false;
+    const std::string temporary = path + ".tmp";
+    {
+        std::ofstream output(temporary, std::ios::trunc);
+        if (!output) return false;
+        for (const auto &entry : custom_bindings)
+            output << entry.first << ' ' << entry.second.key_code << ' '
+                   << entry.second.modifiers << ' '
+                   << (entry.second.symbol_name.empty() ? "Key" : entry.second.symbol_name) << '\n';
+        output.flush();
+        if (!output) return false;
+    }
+    std::filesystem::rename(temporary, path, error);
+    return !error;
+}
+
+bool valid_custom_action(GlobalHintAction action)
+{
+    return action >= GlobalHintAction::BRIGHTNESS_UP &&
+           action <= GlobalHintAction::SHOW_LOCK_HINT;
+}
+
 bool is_symbol_key_name(const char *name)
 {
     if (!name || !name[0])
@@ -56,8 +113,58 @@ bool is_symbol_key_name(const char *name)
 
 } // namespace
 
+GlobalHintBinding global_hint_binding(GlobalHintAction action)
+{
+    if (!valid_custom_action(action)) return {};
+    std::lock_guard<std::mutex> lock(binding_mutex);
+    load_bindings_locked();
+    const auto found = custom_bindings.find(static_cast<int>(action));
+    return found == custom_bindings.end() ? GlobalHintBinding{} : found->second;
+}
+
+bool global_hint_set_binding(GlobalHintAction action, uint32_t key_code,
+                             uint32_t modifiers, const std::string &symbol_name)
+{
+    if (!valid_custom_action(action) || key_code == 0 || symbol_name.empty() ||
+        symbol_name.find_first_of(" \t\r\n") != std::string::npos) return false;
+    std::lock_guard<std::mutex> lock(binding_mutex);
+    load_bindings_locked();
+    GlobalHintBinding binding;
+    binding.configured = true;
+    binding.key_code = key_code;
+    binding.modifiers = modifiers & (KBD_MOD_SHIFT | KBD_MOD_CTRL | KBD_MOD_ALT | KBD_MOD_LOGO | KBD_MOD_FN);
+    binding.symbol_name = symbol_name;
+    custom_bindings[static_cast<int>(action)] = binding;
+    return save_bindings_locked();
+}
+
+bool global_hint_clear_binding(GlobalHintAction action)
+{
+    if (!valid_custom_action(action)) return false;
+    std::lock_guard<std::mutex> lock(binding_mutex);
+    load_bindings_locked();
+    custom_bindings.erase(static_cast<int>(action));
+    return save_bindings_locked();
+}
+
 GlobalHintAction GlobalHintPolicy::action_for(const GlobalHintKeyInput &input) const
 {
+    if (input.pressed || input.repeated) {
+        std::lock_guard<std::mutex> lock(binding_mutex);
+        load_bindings_locked();
+        for (const auto &entry : custom_bindings) {
+            const auto &binding = entry.second;
+            if (binding.key_code == input.key_code && binding.modifiers ==
+                ((input.control ? KBD_MOD_CTRL : 0) | (input.alt ? KBD_MOD_ALT : 0) |
+                 (input.shift ? KBD_MOD_SHIFT : 0) | (input.logo ? KBD_MOD_LOGO : 0) |
+                 (input.fn ? KBD_MOD_FN : 0))) {
+                const auto action = static_cast<GlobalHintAction>(entry.first);
+                if (action == GlobalHintAction::TOGGLE_MUTE && input.repeated)
+                    return GlobalHintAction::NONE;
+                return action;
+            }
+        }
+    }
     if (input.pressed || input.repeated) {
         switch (input.key_code) {
             case KEY_BRIGHTNESSUP:

@@ -26,6 +26,7 @@ void on_key(const struct key_item *elm) noexcept;
 void shutdown();
 bool external_esc_hint_visible() noexcept;
 void reset_external_esc_hint() noexcept;
+void set_shortcut_capture_active(bool active) noexcept;
 }
 
 extern "C" {

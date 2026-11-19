@@ -6,6 +6,7 @@
 
 #include "ui_screensaver.h"
 #include "ui_low_battery.h"
+#include "cp0_user_preferences.hpp"
 
 #include "cp0_lvgl_app.h"
 #include "cp0_enum_cast.h"
@@ -17,6 +18,7 @@
 #include "lvgl/lvgl.h"
 #include "lvgl/src/draw/lv_image_decoder_private.h"
 #include "model/lockscreen_state_model.hpp"
+#include "model/motion_wake.hpp"
 #include "model/screensaver_model.hpp"
 #include "model/screensaver_runtime_contract.hpp"
 #include "ui_app_page.hpp"
@@ -82,7 +84,9 @@ lv_obj_t *s_hint = nullptr;
 lv_timer_t *s_timer = nullptr;
 ScreensaverModel s_model;
 LockscreenStateModel s_lock;
+MotionWakeDetector s_motion;
 bool s_exiting = false;
+bool s_manual_lock = false;
 std::future<bool> s_audio_prepare_future;
 LockscreenBackgroundCache s_background_cache;
 /* Raw backlight value captured when the panel is forced dark, or -1 while the
@@ -332,6 +336,8 @@ void overlay_delete_cb(lv_event_t *event) noexcept
         s_hint = nullptr;
         s_exiting = false;
         s_model.deactivate();
+    s_manual_lock = false;
+    s_model.note_activity(lv_tick_get());
         release_screen_off_backlight();
         update_timer_period();
     } catch (...) {
@@ -343,6 +349,8 @@ void overlay_delete_cb(lv_event_t *event) noexcept
         update_timer_period();
         try {
             s_model.deactivate();
+    s_manual_lock = false;
+    s_model.note_activity(lv_tick_get());
         } catch (...) {
         }
     }
@@ -360,12 +368,12 @@ void hint_delete_cb(lv_event_t *event) noexcept
     }
 }
 
-int timeout_seconds() noexcept
+int timeout_seconds(const char *key = "dark_time", const char *fallback = "30") noexcept
 {
     try {
     bool succeeded = false;
     std::string response;
-    cp0_signal_config_api({"GetInt", "dark_time", "30"},
+    cp0_signal_config_api({"GetInt", key, fallback},
                           [&](int code, std::string data) {
                               succeeded = code == 0;
                               response = std::move(data);
@@ -432,6 +440,8 @@ void stop_screensaver(bool was_active = false, bool animated = false)
     hide_hold_hint();
     s_lock.reset(lv_tick_get());
     s_model.deactivate();
+    s_manual_lock = false;
+    s_model.note_activity(lv_tick_get());
     update_timer_period();
 
     if (active && animated && s_overlay) {
@@ -463,7 +473,7 @@ void stop_screensaver(bool was_active = false, bool animated = false)
  * timeout and the long-press gesture) start here, so they behave identically.
  * The backlight goes down as a power optimisation, never as the reason the
  * screen looks black. */
-void enter_lockscreen()
+void enter_lockscreen(bool manual = false)
 {
     create_objects();
     if (!s_overlay)
@@ -478,6 +488,7 @@ void enter_lockscreen()
     hide_hold_hint();
 
     const uint32_t now = lv_tick_get();
+    s_manual_lock = manual;
     s_model.activate();
     s_lock.reset(now);
     launcher_battery_ui::refresh_visibility();
@@ -513,6 +524,12 @@ void sleep_lockscreen()
     play_lockscreen_sound("lock.mp3");
 }
 
+bool lock_required(uint32_t now)
+{
+    const int seconds = timeout_seconds("lock_time", "60");
+    return idle_lock_required(now, s_model.last_activity_tick(), static_cast<uint32_t>(seconds) * 1000u, s_manual_lock);
+}
+
 void timer_cb(lv_timer_t *timer) noexcept
 {
     try {
@@ -521,23 +538,39 @@ void timer_cb(lv_timer_t *timer) noexcept
         return;
 
     const uint32_t now = lv_tick_get();
+    const int seconds = timeout_seconds();
+    bool moved = false;
+    if (cp0_preference_enabled("wake-on-move")) {
+        std::array<double, 3> acceleration{};
+        if (read_motion_acceleration(acceleration)) moved = s_motion.sample(acceleration);
+        else s_motion.reset();
+    } else s_motion.reset();
     if (s_model.active()) {
-        /* The visible lock states fall back to the black screen when idle. */
-        if (s_lock.poll(now).sleep)
+        // A lock already earned by inactivity or requested manually stays locked.
+        if (moved && !lock_required(now)) {
+            stop_screensaver();
+            return;
+        }
+        if (moved && !s_lock.visible()) {
+            const auto decision = s_lock.handle_key(KEY_LEFTSHIFT, true, false, now);
+            if (decision.show_panel) show_lockscreen_panel();
+        } else if (moved) {
+            s_lock.handle_key(KEY_LEFTSHIFT, false, false, now);
+        }
+        if (s_lock.poll(now, static_cast<uint32_t>(seconds) * 1000u).sleep)
             sleep_lockscreen();
         return;
     }
-
+    if (moved) s_model.note_activity(now);
     const ScreensaverHoldDecision hold = s_model.poll_hold(now);
     if (hold.show_hint)
         launcher_toast().show_persistent(kHoldHintText);
     if (hold.fire) {
-        enter_lockscreen();
+        enter_lockscreen(true);
         return;
     }
 
-    const int seconds = timeout_seconds();
-    if (s_model.should_activate(now, static_cast<uint32_t>(seconds) * 1000u, true))
+    if (s_model.should_activate(now, static_cast<uint32_t>(seconds) * 1000u, true) || lock_required(now))
         enter_lockscreen();
     } catch (...) {
         stop_screensaver();
@@ -598,6 +631,12 @@ extern "C" int ui_screensaver_filter_key(const struct key_item *item)
         return 1;
 
     if (s_model.active()) {
+        // A blanked display is not necessarily locked yet. Consume the wake
+        // key so it cannot accidentally activate the app underneath.
+        if (pressed && !lock_required(now)) {
+            stop_screensaver();
+            return 1;
+        }
         /* The lock screen owns every key while it is up. */
         const LockscreenDecision decision =
             s_lock.handle_key(item->key_code, pressed, released, now);

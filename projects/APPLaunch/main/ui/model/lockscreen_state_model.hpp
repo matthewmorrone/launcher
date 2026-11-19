@@ -107,11 +107,11 @@ public:
     }
 
     /* The visible states fall back to the black screen when nothing happens. */
-    LockscreenDecision poll(uint32_t now)
+    LockscreenDecision poll(uint32_t now, uint32_t idle_timeout_ms = timeout_ms())
     {
         LockscreenDecision decision;
         if (state_ == LockscreenState::Locked) return decision;
-        if (now - last_activity_tick_ < timeout_ms()) return decision;
+        if (idle_timeout_ms == 0 || now - last_activity_tick_ < idle_timeout_ms) return decision;
         state_ = LockscreenState::Locked;
         decision.consumed = true;
         decision.sleep = true;

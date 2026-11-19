@@ -872,6 +872,7 @@ private:
             copy_string(entry.security, sizeof(entry.security), security_name(access_point));
             entry.in_use = ssid == active ? 1 : 0;
             entry.saved = profile_exists(ssid);
+            entry.frequency_mhz = nm_access_point_get_frequency(access_point);
 
             auto found = by_ssid.find(ssid);
             if (found == by_ssid.end()) {

@@ -45,3 +45,8 @@ inline int screensaver_timeout_from_config(bool request_succeeded,
         return default_seconds;
     }
 }
+
+inline bool idle_lock_required(unsigned now, unsigned last_activity, unsigned timeout_ms, bool manual)
+{
+    return manual || (timeout_ms > 0 && now - last_activity >= timeout_ms);
+}

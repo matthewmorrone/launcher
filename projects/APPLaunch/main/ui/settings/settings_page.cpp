@@ -5,6 +5,7 @@
  */
 
 #include "settings_page.hpp"
+#include "cp0_user_preferences.hpp"
 
 #include "cp0_lvgl_app.h"
 #include "hal_lvgl_bsp.h"
@@ -26,6 +27,7 @@
 #include "settings_value_page.hpp"
 #include "settings_volume_page.hpp"
 #include "settings_wifi_page.hpp"
+#include "settings_shortcuts_page.hpp"
 #include "settings_tree_types.hpp"
 #include "settings_extport.hpp"
 #include "../model/setup_value_policy.hpp"
@@ -44,6 +46,16 @@
 #include <utility>
 
 namespace {
+
+void preference_toggle(int cmd, void *data, const char *name) {
+    bool enabled = cp0_preference_enabled(name);
+    if (cmd == SettingApiReadFlag && data) *static_cast<bool *>(data) = enabled;
+    else if (cmd == SettingApiReadFlagTimeStart && data)
+        std::get<0>(*static_cast<SettingApiReadFlagTimeStartData *>(data)) = enabled;
+    else if (cmd == SettingApiActivate) cp0_preference_set(name, !enabled);
+}
+void keypress_sound_api(int cmd, void *data) { preference_toggle(cmd, data, "keypress-sounds"); }
+void motion_wake_api(int cmd, void *data) { preference_toggle(cmd, data, "wake-on-move"); }
 
 bool wifi_power_state   = false;
 bool wifi_power_pending = false;
@@ -271,6 +283,12 @@ static std::unique_ptr<DComponens::LvglComponensBase> dark_time_page3_factory(lv
                                                                               std::function<void()> on_back)
 {
     return std::make_unique<LvSettingDarkTimePage3>(parent, page_node, std::move(on_back));
+}
+
+static std::unique_ptr<DComponens::LvglComponensBase> lock_time_page3_factory(lv_obj_t *parent,
+    const NodeIter &page_node, std::function<void()> on_back)
+{
+    return std::make_unique<LvSettingDarkTimePage3>(parent, page_node, std::move(on_back), "lock_time");
 }
 
 static std::unique_ptr<DComponens::LvglComponensBase> volume_page3_factory(lv_obj_t *parent, const NodeIter &page_node,
@@ -607,28 +625,37 @@ void UISettingTreePage::create_page_detail()
     settings_tree_factory_context() = &mode_tree;
     NodeIter root                   = mode_tree.set_head(SettingEntry{"Settings"});
 
+    mode_tree.append_child(root, SettingEntry{"Shortcuts", settings_shortcuts_page_factory,
+                                               PageType::FullCustom});
+
     {
         NodeIter screen = mode_tree.append_child(root, SettingEntry{"Screen", roller_page_factory});
+        mode_tree.append_child(screen, SettingEntry{"Wake on move", motion_wake_api, true});
         {
             NodeIter brightness = mode_tree.append_child(screen, SettingEntry{"Brightness", brightness_page3_factory});
             append_brightness_options(mode_tree, brightness);
         }
         {
-            NodeIter dark_time = mode_tree.append_child(screen, SettingEntry{"DarkTime", dark_time_page3_factory});
+            NodeIter lock_time = mode_tree.append_child(screen, SettingEntry{"Lock after", lock_time_page3_factory});
+            for (const char *label : {"Never", "10 sec", "30 sec", "1 min", "5 min"})
+                mode_tree.append_child(lock_time, SettingEntry{label});
+            NodeIter dark_time = mode_tree.append_child(screen, SettingEntry{"Screen off after", dark_time_page3_factory});
             mode_tree.append_child(dark_time, SettingEntry{"Never"});
-            mode_tree.append_child(dark_time, SettingEntry{"10S"});
-            mode_tree.append_child(dark_time, SettingEntry{"30S"});
-            mode_tree.append_child(dark_time, SettingEntry{"60S"});
-            mode_tree.append_child(dark_time, SettingEntry{"300S"});
+            mode_tree.append_child(dark_time, SettingEntry{"10 sec"});
+            mode_tree.append_child(dark_time, SettingEntry{"30 sec"});
+            mode_tree.append_child(dark_time, SettingEntry{"1 min"});
+            mode_tree.append_child(dark_time, SettingEntry{"5 min"});
         }
     }
 
     {
         NodeIter speaker = mode_tree.append_child(
-            root, SettingEntry{"Speaker", volume_page3_factory, PageType::FullCustom});
+            root, SettingEntry{"Speaker", roller_page_factory});
+        mode_tree.append_child(speaker, SettingEntry{"Keypress sounds", keypress_sound_api, true});
+        NodeIter volume = mode_tree.append_child(speaker, SettingEntry{"Volume", volume_page3_factory, PageType::FullCustom});
         for (int index = 0; index < setup_values::volume_metric(setup_values::VolumeMetric::OptionCount); ++index) {
             mode_tree.append_child(
-                speaker, SettingEntry{std::to_string(setup_values::volume_percent(index)) + "%"});
+                volume, SettingEntry{std::to_string(setup_values::volume_percent(index)) + "%"});
         }
     }
 

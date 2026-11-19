@@ -12,6 +12,12 @@
 #include "../model/ip_panel_shortcut_action.hpp"
 
 #include <utility>
+#include <ifaddrs.h>
+#include <arpa/inet.h>
+#include <net/if.h>
+#include <fstream>
+#include <sys/stat.h>
+#include <ctime>
 
 UIIpPanelPage::UIIpPanelPage() : AppPage()
 {
@@ -43,20 +49,32 @@ UIIpPanelPage::~UIIpPanelPage()
 
 bool UIIpPanelPage::fetch_iface_list()
 {
-    cp0_netif_info_t entries[32]{};
-    int count = 0;
-    if (cp0_network_list(entries, 32, &count) != 0) {
-        return false;
-    }
-    if (count < 0) count = 0;
-    if (count > 32) count = 32;
-
     std::vector<IpInterfaceInfo> interfaces;
-    interfaces.reserve(static_cast<size_t>(count));
-    for (int index = 0; index < count; ++index) {
-        interfaces.push_back({entries[index].iface, entries[index].ipv4,
-                              entries[index].netmask, entries[index].is_up != 0});
+    struct ifaddrs *addresses = nullptr;
+    if (getifaddrs(&addresses) != 0) return false;
+    std::string ssid, band, ignored;
+    struct stat info{};
+    if (stat("/run/waveshare/network.txt", &info) == 0 && std::time(nullptr) - info.st_mtime < 15) {
+        std::ifstream network("/run/waveshare/network.txt");
+        std::getline(network, ignored); std::getline(network, ssid); std::getline(network, band);
     }
+    for (auto *entry = addresses; entry; entry = entry->ifa_next) {
+        if (!entry->ifa_addr || entry->ifa_addr->sa_family != AF_INET ||
+            (entry->ifa_flags & IFF_LOOPBACK)) continue;
+        char ip[INET_ADDRSTRLEN]{};
+        inet_ntop(AF_INET, &reinterpret_cast<sockaddr_in *>(entry->ifa_addr)->sin_addr, ip, sizeof(ip));
+        std::string name = entry->ifa_name;
+        std::string details;
+        if (name == "wlan0") details = ssid.empty() ? "Band unknown" : ssid + " / " + band;
+        else if (name == "waveshare0") {
+            std::ifstream link("/run/waveshare/link.status"); int online = 0, channel = 0, rssi = 0;
+            link >> online >> channel >> rssi;
+            details = std::string(online ? "Internet / " : "No internet / ") +
+                      (channel > 14 ? "5 GHz" : channel ? "2.4 GHz" : "Connecting") + " / Ch " + std::to_string(channel);
+        } else details = "Ethernet / IPv4";
+        interfaces.push_back({name, ip, details, (entry->ifa_flags & IFF_UP) != 0});
+    }
+    freeifaddrs(addresses);
     return model_.apply_refresh(true, std::move(interfaces));
 }
 

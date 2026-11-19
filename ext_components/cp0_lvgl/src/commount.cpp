@@ -6,6 +6,7 @@
 
 #include "hal_lvgl_bsp.h"
 #include "commount.h"
+#include "bridge_wifi.hpp"
 #include "cp0_lvgl_app.h"
 #include "cp0_network_api_contract.hpp"
 #include "cp0_integer_codec.hpp"
@@ -38,6 +39,8 @@ extern "C" int cp0_wifi_status_read(cp0_wifi_status_t *status)
         }
         result = 0;
     }); });
+    std::string bridge_ssid, bridge_ip;
+    if (bridge_wifi::active(bridge_ssid, bridge_ip)) {status->connected=1;std::strncpy(status->ssid,bridge_ssid.c_str(),sizeof(status->ssid)-1);std::strncpy(status->ip,bridge_ip.c_str(),sizeof(status->ip)-1);result=0;}
     return result;
 }
 
@@ -68,13 +71,14 @@ extern "C" int cp0_wifi_scan(cp0_wifi_ap_t *entries, int max_entries)
         }
         count = cp0::network::decode_scan_payload(data, entries, max_entries);
     }); });
-    return count;
+    return bridge_wifi::merge(entries, count, request_limit);
 }
 
 extern "C" int cp0_wifi_connect(const char *ssid, const char *password)
 {
     if (!ssid || !ssid[0])
         return -1;
+    if (bridge_wifi::available(ssid) && bridge_wifi::connect(ssid,password?password:"")==0) return 0;
     return password && password[0] ? wifi_command({"Connect", ssid, password})
                                    : wifi_command({"Connect", ssid});
 }

@@ -70,6 +70,12 @@ namespace ui_global_hint {
 
 namespace {
 std::atomic<bool> g_external_esc_hint_visible{false};
+std::atomic<bool> g_shortcut_capture_active{false};
+}
+
+void set_shortcut_capture_active(bool active) noexcept
+{
+    g_shortcut_capture_active.store(active, std::memory_order_release);
 }
 
 bool external_esc_hint_visible() noexcept
@@ -93,6 +99,7 @@ void on_key(const struct key_item *elm) noexcept
 {
     try {
     if (elm == NULL) return;
+    if (g_shortcut_capture_active.load(std::memory_order_acquire)) return;
 
     if (esc_hold_hint_controller().handle(elm))
         return;
@@ -106,6 +113,8 @@ void on_key(const struct key_item *elm) noexcept
         (elm->mods & KBD_MOD_CTRL) != 0,
         (elm->mods & KBD_MOD_ALT) != 0,
         (elm->mods & KBD_MOD_SHIFT) != 0,
+        (elm->mods & KBD_MOD_LOGO) != 0,
+        (elm->mods & KBD_MOD_FN) != 0,
     });
 
     switch (action) {

@@ -176,8 +176,9 @@ LvSettingDarkTimePage3::LvSettingDarkTimePage3(lv_obj_t *parent, const NodeIter 
 
 LvSettingDarkTimePage3::LvSettingDarkTimePage3(lv_obj_t *parent,
                                                const NodeIter &parent_node,
-                                               std::function<void()> back_callback)
-    : LvSettingValuePage3Base(parent_node, {})
+                                               std::function<void()> back_callback,
+                                               std::string config_key)
+    : LvSettingValuePage3Base(parent_node, {}), config_key_(std::move(config_key))
 {
     initialize_page(parent, std::move(back_callback));
 }
@@ -215,7 +216,15 @@ SettingApiResult LvSettingDarkTimePage3::activate_selected()
 
 LvSettingDarkTimePage3::ConfigInvoker LvSettingDarkTimePage3::config_invoker()
 {
-    return [](Arguments arguments, Callback callback) {
+    return [key = config_key_](Arguments arguments, Callback callback) {
+        auto field = arguments.begin();
+        if (field != arguments.end() && ++field != arguments.end() && *field == "dark_time") {
+            *field = key;
+            if (key == "lock_time" && arguments.front() == "GetInt") {
+                auto fallback = field; ++fallback;
+                if (fallback != arguments.end()) *fallback = "60";
+            }
+        }
         cp0_signal_config_api(std::move(arguments), std::move(callback));
     };
 }

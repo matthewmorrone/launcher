@@ -36,4 +36,19 @@ inline std::vector<std::string> execution_command(const std::vector<std::string>
     return command;
 }
 
+inline std::vector<std::string> noninteractive_execution_command(
+    const std::vector<std::string> &arguments, bool use_login_shell,
+    const std::string &shell)
+{
+    std::vector<std::string> command = {"/usr/bin/sudo", "-n", "--"};
+    if (use_login_shell) {
+        command.push_back(shell);
+        command.push_back("-c");
+        command.push_back(arguments.front());
+    } else {
+        command.insert(command.end(), arguments.begin(), arguments.end());
+    }
+    return command;
+}
+
 } // namespace cp0_sudo

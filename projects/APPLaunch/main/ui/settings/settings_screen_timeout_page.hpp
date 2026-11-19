@@ -65,7 +65,8 @@ public:
 
     LvSettingDarkTimePage3(lv_obj_t *parent,
                            const NodeIter &parent_node,
-                           std::function<void()> back_callback);
+                           std::function<void()> back_callback,
+                           std::string config_key = "dark_time");
 
     ~LvSettingDarkTimePage3() override;
 
@@ -75,7 +76,8 @@ protected:
     SettingApiResult activate_selected() override;
 
 private:
-    static ConfigInvoker config_invoker();
+    ConfigInvoker config_invoker();
+    std::string config_key_ = "dark_time";
 
     void initialize_page(lv_obj_t *parent, std::function<void()> back_callback);
 

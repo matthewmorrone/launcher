@@ -5,6 +5,7 @@
  */
 
 #include "hal_lvgl_bsp.h"
+#include "cp0_user_preferences.hpp"
 #include "../cp0_audio_api_contract.hpp"
 #include "cp0_audio_capture.hpp"
 #include "cp0_audio_mixer_control.hpp"
@@ -299,7 +300,7 @@ public:
             report(callback, -1, "invalid system sound index\n");
             return;
         }
-        if(!system_sounds_.enabled())
+        if(!system_sounds_.enabled() || ((index == 1 || index == 2) && !cp0_preference_enabled("keypress-sounds")))
         {
             report(callback, 0, "system sound disabled\n");
             return;

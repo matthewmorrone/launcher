@@ -29,6 +29,8 @@ struct GlobalHintKeyInput {
     bool control = false;
     bool alt = false;
     bool shift = false;
+    bool logo = false;
+    bool fn = false;
 };
 
 class GlobalHintPolicy
@@ -36,6 +38,18 @@ class GlobalHintPolicy
 public:
     GlobalHintAction action_for(const GlobalHintKeyInput &input) const;
 };
+
+struct GlobalHintBinding {
+    bool configured = false;
+    uint32_t key_code = 0;
+    uint32_t modifiers = 0;
+    std::string symbol_name;
+};
+
+GlobalHintBinding global_hint_binding(GlobalHintAction action);
+bool global_hint_set_binding(GlobalHintAction action, uint32_t key_code,
+                             uint32_t modifiers, const std::string &symbol_name);
+bool global_hint_clear_binding(GlobalHintAction action);
 
 class GlobalHintScreenshotPolicy
 {

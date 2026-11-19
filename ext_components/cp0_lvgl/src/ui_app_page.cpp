@@ -5,6 +5,9 @@
  */
 
 #include "ui_app_page.hpp"
+#include <cstdio>
+#include <ctime>
+#include <sys/stat.h>
 #include "cp0_callback_contract.hpp"
 #include "cp0_pointer_lifecycle.hpp"
 #include "cp0_status_lifecycle.hpp"
@@ -608,7 +611,7 @@ bool AppTopBarBatteryComponent::resources_ready() const
 }
 
 AppTopBarNetworkComponent::AppTopBarNetworkComponent()
-    : AppTopBarComponent("cp0.network", 28, 15)
+    : AppTopBarComponent("cp0.network", 52, 15)
 {
 }
 
@@ -646,6 +649,12 @@ void AppTopBarNetworkComponent::on_create(lv_obj_t *obj)
         lv_obj_set_style_border_width(wifi_bars_[index], 0, 0);
         lv_obj_clear_flag(wifi_bars_[index], LV_OBJ_FLAG_SCROLLABLE);
     }
+    band_label_ = lv_label_create(obj);
+    if (!band_label_) return;
+    lv_obj_add_event_cb(band_label_, child_delete_cb, LV_EVENT_DELETE, this);
+    lv_obj_set_style_text_font(band_label_, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_color(band_label_, lv_color_hex(0x33CC33), 0);
+    lv_label_set_text(band_label_, "2.4");
     set_visible(false);
 }
 
@@ -656,6 +665,7 @@ void AppTopBarNetworkComponent::child_delete_cb(lv_event_t *event)
     if (!self) return;
     cp0::clear_if_deleted(self->ethernet_image_, deleted);
     cp0::clear_if_deleted(self->wifi_panel_, deleted);
+    cp0::clear_if_deleted(self->band_label_, deleted);
     for (lv_obj_t *&bar : self->wifi_bars_)
         cp0::clear_if_deleted(bar, deleted);
 }
@@ -668,6 +678,27 @@ void AppTopBarNetworkComponent::refresh()
 
     cp0_wifi_status_t status{};
     if (cp0_wifi_status_read(&status) != 0) status = {};
+    bool external = false;
+    struct stat info{};
+    if (stat("/run/waveshare/link.status", &info) == 0 &&
+        std::time(nullptr) - info.st_mtime >= 0 &&
+        std::time(nullptr) - info.st_mtime < 8) {
+        if (FILE *file = std::fopen("/run/waveshare/link.status", "r")) {
+            int online = 0, channel = 0, rssi = 0;
+            if (std::fscanf(file, "%d %d %d", &online, &channel, &rssi) == 3 &&
+                online == 1 && channel > 14 && rssi >= -127 && rssi <= 0) {
+                external = true;
+                status.connected = true;
+                status.signal = std::max(0, std::min(100, (rssi + 100) * 2));
+            }
+            std::fclose(file);
+        }
+    }
+    if (band_label_) {
+        lv_label_set_text(band_label_, external ? "5.0" : "2.4");
+        if (status.connected) lv_obj_remove_flag(band_label_, LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(band_label_, LV_OBJ_FLAG_HIDDEN);
+    }
     static constexpr int THRESHOLDS[] = {1, 30, 60, 80};
     for (int index = 0; index < 4; ++index) {
         bool active = status.connected && status.signal >= THRESHOLDS[index];
@@ -678,7 +709,7 @@ void AppTopBarNetworkComponent::refresh()
     else lv_obj_add_flag(ethernet_image_, LV_OBJ_FLAG_HIDDEN);
     if (status.connected) lv_obj_remove_flag(wifi_panel_, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_add_flag(wifi_panel_, LV_OBJ_FLAG_HIDDEN);
-    set_width(status.ethernet && status.connected ? 54 :
+    set_width(status.ethernet && status.connected ? 78 :
               (status.ethernet ? 28 : recommended_width()));
     set_visible(status.connected || status.ethernet);
 }
@@ -687,6 +718,7 @@ void AppTopBarNetworkComponent::on_object_deleted()
 {
     ethernet_image_ = nullptr;
     wifi_panel_ = nullptr;
+    band_label_ = nullptr;
     for (lv_obj_t *&bar : wifi_bars_) bar = nullptr;
 }
 
@@ -694,8 +726,8 @@ bool AppTopBarNetworkComponent::resources_ready() const
 {
     const lv_obj_t *resources[] = {
         ethernet_image_, wifi_panel_, wifi_bars_[0], wifi_bars_[1],
-        wifi_bars_[2], wifi_bars_[3]};
-    return cp0::status::resources_ready(resources, 6);
+        wifi_bars_[2], wifi_bars_[3], band_label_};
+    return cp0::status::resources_ready(resources, 7);
 }
 
 UIAppTopBar::UIAppTopBar()

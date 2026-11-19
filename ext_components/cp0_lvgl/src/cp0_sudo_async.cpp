@@ -492,6 +492,23 @@ void run_worker(std::shared_ptr<Request> request, std::string password)
     UserIdentity identity;
     if (!resolve_run_user(identity)) exit_code = -EPERM;
     else {
+        if (request->auth_timeout_ms < 0) {
+            auto command = cp0_sudo::noninteractive_execution_command(
+                request->argv, request->use_login_shell, identity.shell);
+            auto execution = cp0_runner::run(std::move(command), nullptr,
+                [request](const char *data, size_t size) { stream_output(request, data, size); },
+                &request->cancel_requested, request->exec_timeout_ms,
+                kMaxCapturedOutputBytes, identity.uid, identity.gid, identity.name,
+                identity.home, identity.shell);
+            exit_code = execution.exit_code;
+            result = exit_code == -ECANCELED ? CP0_SUDO_RESULT_CANCELLED :
+                     exit_code == -ETIMEDOUT ? CP0_SUDO_RESULT_TIMED_OUT :
+                     authentication_error(execution.output) ? CP0_SUDO_RESULT_AUTH_FAILED :
+                     exit_code == 0 ? CP0_SUDO_RESULT_SUCCESS : CP0_SUDO_RESULT_EXEC_FAILED;
+            secure_clear(password);
+            complete_worker(request, result, exit_code);
+            return;
+        }
         std::string validation_input = password + "\n";
         std::string execution_input = std::move(password);
         execution_input.push_back('\n');

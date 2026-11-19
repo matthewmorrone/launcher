@@ -76,7 +76,8 @@ public:
     void create_ui(lv_obj_t *parent) override;
 
 private:
-    enum class View { List, HiddenSsid, Password, Connecting };
+    enum class View { List, HiddenSsid, Password, Connecting, Details };
+    lv_obj_t *details_panel_ = nullptr;
     enum class NetworkOperation { Connect, Forget };
     enum class ConnectionOrigin {
         OpenNetwork,
@@ -89,6 +90,7 @@ private:
         lv_obj_t *background = nullptr;
         lv_obj_t *ssid       = nullptr;
         lv_obj_t *security   = nullptr;
+        lv_obj_t *band = nullptr;
         lv_obj_t *signal     = nullptr;
         bool visible         = false;
         bool selected        = false;

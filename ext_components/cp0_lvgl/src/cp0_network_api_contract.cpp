@@ -221,7 +221,7 @@ std::string encode_scan_payload(const cp0_wifi_ap_t *access_points, int count)
         const auto &access_point = access_points[index];
         payload += escape_field(access_point.ssid) + ':' + std::to_string(access_point.signal) + ':' +
             escape_field(access_point.security) + ':' + std::to_string(access_point.in_use ? 1 : 0) + ':' +
-            std::to_string(access_point.saved ? 1 : 0) + '\n';
+            std::to_string(access_point.saved ? 1 : 0) + ':' + std::to_string(access_point.frequency_mhz) + '\n';
     }
     return payload;
 }
@@ -244,10 +244,10 @@ int decode_scan_payload(const std::string &payload, cp0_wifi_ap_t *access_points
         int signal = 0;
         int in_use = 0;
         int saved = 0;
-        if (!split_record(record, fields) || (fields.size() != 4 && fields.size() != 5) || fields[0].empty() ||
+        if (!split_record(record, fields) || (fields.size() != 4 && fields.size() != 5 && fields.size() != 6) || fields[0].empty() ||
             !parse_integer(fields[1], -120, 100, signal) ||
             !parse_integer(fields[3], 0, 1, in_use) ||
-            (fields.size() == 5 && !parse_integer(fields[4], 0, 1, saved)))
+            (fields.size() >= 5 && !parse_integer(fields[4], 0, 1, saved)))
             continue;
         cp0_wifi_ap_t decoded{};
         copy_string(decoded.ssid, fields[0]);
@@ -255,6 +255,7 @@ int decode_scan_payload(const std::string &payload, cp0_wifi_ap_t *access_points
         copy_string(decoded.security, fields[2]);
         decoded.in_use = in_use;
         decoded.saved = saved;
+        if (fields.size() == 6 && !parse_integer(fields[5], 0, 7125, decoded.frequency_mhz)) continue;
         access_points[count++] = decoded;
     }
     return count;

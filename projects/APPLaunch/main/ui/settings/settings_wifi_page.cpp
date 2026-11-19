@@ -33,6 +33,7 @@ public:
         std::string ssid;
         std::string security;
         int signal  = 0;
+        int frequency_mhz = 0;
         bool in_use = false;
         bool saved  = false;
     };
@@ -120,10 +121,12 @@ public:
             access_point.ssid     = bounded_string(source.ssid);
             access_point.security = bounded_string(source.security);
             access_point.signal   = source.signal;
+            access_point.frequency_mhz = source.frequency_mhz;
             access_point.in_use   = source.in_use != 0;
             access_point.saved    = source.saved != 0;
             if (!access_point.ssid.empty()) access_points.push_back(std::move(access_point));
         }
+        std::stable_sort(access_points.begin(), access_points.end(), [](const AccessPoint &a, const AccessPoint &b) { return a.in_use && !b.in_use; });
         return static_cast<int>(access_points.size());
     }
 
@@ -353,13 +356,15 @@ void LvSettingWifiScanPage3::create_ui(lv_obj_t *parent){
             }
 
             row.ssid     = create_label(ComponensObj, "", 8, y + 2, 0xCCCCCC, settings_fonts::cjk_sans(12));
-            row.security = create_label(ComponensObj, "", 180, y + 2, 0xCCCCCC, settings_fonts::sans(10));
+            row.band = create_label(ComponensObj, "", 151, y + 2, 0x79DFBA, settings_fonts::sans(10));
+            row.security = create_label(ComponensObj, "", 190, y + 2, 0xCCCCCC, settings_fonts::sans(10));
             row.signal   = create_label(ComponensObj, "", 275, y + 2, 0xCCCCCC, settings_fonts::mono(10));
             if (row.ssid) {
-                lv_obj_set_width(row.ssid, 165);
+                lv_obj_set_width(row.ssid, 137);
                 lv_label_set_long_mode(row.ssid, LV_LABEL_LONG_CLIP);
                 lv_obj_add_flag(row.ssid, LV_OBJ_FLAG_HIDDEN);
             }
+            if (row.band) lv_obj_add_flag(row.band, LV_OBJ_FLAG_HIDDEN);
             if (row.security) lv_obj_add_flag(row.security, LV_OBJ_FLAG_HIDDEN);
             if (row.signal) lv_obj_add_flag(row.signal, LV_OBJ_FLAG_HIDDEN);
         }
@@ -788,14 +793,7 @@ void LvSettingWifiScanPage3::render_hidden_network_panel(){
     }
 
 void LvSettingWifiScanPage3::refresh_status(){
-        if (wifi_data_->status.connected && !wifi_data_->status.ssid.empty()) {
-            title_text_ = "Connected Wi-Fi: ";
-            title_text_ += wifi_data_->status.ssid;
-            title_text_ += "  ";
-            title_text_ += wifi_data_->status.ip.empty() ? "No IP" : wifi_data_->status.ip;
-        } else {
-            title_text_ = "Wi-Fi: Not connected";
-        }
+        title_text_ = "Wi-Fi networks";
     }
 
 void LvSettingWifiScanPage3::show_power_warning(){
@@ -902,6 +900,7 @@ void LvSettingWifiScanPage3::close_power_warning(){
 void LvSettingWifiScanPage3::render(){
         if (!ComponensObj) return;
 
+        if (view_ == View::Details) return;
         if (view_ == View::HiddenSsid) {
             render_hidden_network_panel();
             return;
@@ -947,6 +946,7 @@ void LvSettingWifiScanPage3::render(){
             std::string ssid         = access_point.ssid;
             if (access_point.saved) ssid += " *";
             set_row_text(row.ssid, ssid);
+            set_row_text(row.band, access_point.frequency_mhz >= 5925 ? "6 GHz" : access_point.frequency_mhz >= 4900 ? "5 GHz" : access_point.frequency_mhz >= 2400 ? "2.4" : "?");
             set_row_text(row.security, access_point.security.empty() ? "Open" : access_point.security);
             char signal[16];
             std::snprintf(signal, sizeof(signal), "%d dBm", access_point.signal);
@@ -986,7 +986,8 @@ void LvSettingWifiScanPage3::set_row_text(lv_obj_t *label, const char *text){
 void LvSettingWifiScanPage3::hide_row(RowObjects &row){
         if (row.background) lv_obj_add_flag(row.background, LV_OBJ_FLAG_HIDDEN);
         if (row.ssid) lv_obj_add_flag(row.ssid, LV_OBJ_FLAG_HIDDEN);
-        if (row.security) lv_obj_add_flag(row.security, LV_OBJ_FLAG_HIDDEN);
+        if (row.band) lv_obj_add_flag(row.band, LV_OBJ_FLAG_HIDDEN);
+            if (row.security) lv_obj_add_flag(row.security, LV_OBJ_FLAG_HIDDEN);
         if (row.signal) lv_obj_add_flag(row.signal, LV_OBJ_FLAG_HIDDEN);
         row.visible  = false;
         row.selected = false;
@@ -994,6 +995,7 @@ void LvSettingWifiScanPage3::hide_row(RowObjects &row){
 
 void LvSettingWifiScanPage3::show_row(RowObjects &row){
         if (row.ssid) lv_obj_remove_flag(row.ssid, LV_OBJ_FLAG_HIDDEN);
+        if (row.band) lv_obj_remove_flag(row.band, LV_OBJ_FLAG_HIDDEN);
         if (row.security) lv_obj_remove_flag(row.security, LV_OBJ_FLAG_HIDDEN);
         if (row.signal) lv_obj_remove_flag(row.signal, LV_OBJ_FLAG_HIDDEN);
         row.visible = true;
@@ -1494,7 +1496,23 @@ void LvSettingWifiScanPage3::activate_selected(){
         if (selected_index_ < 0 || selected_index_ >= static_cast<int>(wifi_data_->access_points.size())) return;
 
         const WifiAccessPoint access_point = wifi_data_->access_points[static_cast<std::size_t>(selected_index_)];
-        if (access_point.in_use || access_point.ssid.empty()) return;
+        if (access_point.in_use) {
+            stop_scan();
+            view_ = View::Details;
+            details_panel_ = lv_obj_create(ComponensObj);
+            lv_obj_set_size(details_panel_,320,150);lv_obj_set_pos(details_panel_,0,0);
+            lv_obj_set_style_bg_color(details_panel_,lv_color_hex(0x101820),0);
+            lv_obj_set_style_bg_opa(details_panel_,LV_OPA_COVER,0);
+            lv_obj_set_style_border_width(details_panel_,0,0);
+            create_label(details_panel_,access_point.ssid.c_str(),4,3,0xFFFFFF,settings_fonts::sans(14));
+            const std::string address="IP: "+wifi_data_->status.ip;
+            create_label(details_panel_,address.c_str(),4,32,0x79DFBA,settings_fonts::sans(12));
+            const std::string band=std::string(access_point.frequency_mhz>=4900?"5 GHz":"2.4 GHz")+" / "+access_point.security;
+            create_label(details_panel_,band.c_str(),4,58,0xCCCCCC,settings_fonts::sans(12));
+            create_label(details_panel_,"ESC: Back",4,105,0xAAAAAA,settings_fonts::sans(10));
+            return;
+        }
+        if (access_point.ssid.empty()) return;
         if (is_open_security(access_point.security)) {
             start_connection(access_point.ssid, {}, ConnectionOrigin::OpenNetwork, access_point.security);
         } else if (access_point.saved) {
@@ -1762,6 +1780,13 @@ void LvSettingWifiScanPage3::handle_key_event(lv_event_t *event){
         if (!event || lv_event_get_code(event) != LV_EVENT_KEY) return;
         const uint32_t key = lv_event_get_key(event);
 
+        if (view_ == View::Details) {
+            if (key == LV_KEY_ESC || key == LV_KEY_ENTER || key == LV_KEY_LEFT) {
+                if (details_panel_) lv_obj_delete(details_panel_);
+                details_panel_=nullptr;view_=View::List;render();start_scan();
+            }
+            lv_event_stop_processing(event);return;
+        }
         if (power_warning_) {
             if (key == LV_KEY_ESC || key == LV_KEY_LEFT || key == LV_KEY_ENTER || key == LV_KEY_RIGHT)
                 close_power_warning();
