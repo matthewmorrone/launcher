@@ -9,6 +9,8 @@
 #include "lvgl/lvgl.h"
 
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace zclaw {
 
@@ -39,12 +41,16 @@ private:
     void update_scrollbar();
     void release();
     void clear_borrowed_objects();
+    std::string history_path() const;
+    std::vector<std::pair<bool, std::string>> load_history() const;
+    void save_history(bool user, const std::string &text) const;
 
     const FontManager *fonts_ = nullptr;
     std::string avatar_path_;
     lv_obj_t *container_ = nullptr;
     lv_obj_t *scroll_track_ = nullptr;
     lv_obj_t *scroll_thumb_ = nullptr;
+    bool replaying_ = false;
 };
 
 }  // namespace zclaw

@@ -11,6 +11,8 @@
 #include "zclaw_theme.h"
 #include "zclaw_widgets.h"
 
+#include <cstdlib>
+#include <fstream>
 #include <utility>
 
 namespace zclaw {
@@ -29,7 +31,74 @@ lv_point_t measure_text(const std::string &text, const lv_font_t *font, lv_coord
     return size;
 }
 
+constexpr size_t kHistoryKeep = 40;
+constexpr size_t kHistoryRewriteAbove = 120;
+
+std::string escape_line(const std::string &text)
+{
+    std::string out;
+    out.reserve(text.size());
+    for (char ch : text) {
+        if (ch == '\\') out += "\\\\";
+        else if (ch == '\n') out += "\\n";
+        else if (ch == '\t') out += "\\t";
+        else if (ch != '\r') out += ch;
+    }
+    return out;
+}
+
+std::string unescape_line(const std::string &text)
+{
+    std::string out;
+    out.reserve(text.size());
+    for (size_t i = 0; i < text.size(); ++i) {
+        if (text[i] == '\\' && i + 1 < text.size()) {
+            const char next = text[++i];
+            out += next == 'n' ? '\n' : next == 't' ? '\t' : next;
+        } else {
+            out += text[i];
+        }
+    }
+    return out;
+}
+
 }  // namespace
+
+std::string ChatView::history_path() const
+{
+    const char *home = std::getenv("HOME");
+    return std::string(home && *home ? home : "/home/pi") + "/.zeroclaw/zclaw_chat_history.tsv";
+}
+
+std::vector<std::pair<bool, std::string>> ChatView::load_history() const
+{
+    std::vector<std::pair<bool, std::string>> all;
+    std::ifstream in(history_path());
+    std::string line;
+    while (std::getline(in, line)) {
+        if (line.size() < 3 || line[1] != '\t' || (line[0] != 'U' && line[0] != 'A'))
+            continue;
+        all.emplace_back(line[0] == 'U', unescape_line(line.substr(2)));
+    }
+    if (all.size() > kHistoryRewriteAbove) {
+        all.erase(all.begin(), all.end() - static_cast<std::ptrdiff_t>(kHistoryKeep));
+        std::ofstream out(history_path(), std::ios::trunc);
+        for (const auto &entry : all)
+            out << (entry.first ? 'U' : 'A') << '\t' << escape_line(entry.second) << '\n';
+    }
+    if (all.size() > kHistoryKeep)
+        all.erase(all.begin(), all.end() - static_cast<std::ptrdiff_t>(kHistoryKeep));
+    return all;
+}
+
+void ChatView::save_history(bool user, const std::string &text) const
+{
+    if (replaying_ || text.empty() || text == "Thinking...")
+        return;
+    std::ofstream out(history_path(), std::ios::app);
+    if (out)
+        out << (user ? 'U' : 'A') << '\t' << escape_line(text) << '\n';
+}
 
 ChatView::~ChatView()
 {
@@ -64,7 +133,15 @@ void ChatView::create(lv_obj_t *parent, const FontManager *fonts, std::string av
     lv_obj_add_event_cb(container_, scroll_event, LV_EVENT_SCROLL, this);
     lv_obj_add_event_cb(container_, container_deleted, LV_EVENT_DELETE, this);
 
-    append_assistant_message("Hello! I am ZClaw.\nReady to help with your device.");
+    replaying_ = true;
+    const auto history = load_history();
+    for (const auto &entry : history) {
+        if (entry.first) append_user_message(entry.second);
+        else append_assistant_message(entry.second);
+    }
+    if (history.empty())
+        append_assistant_message("Hello! I am ZClaw.\nReady to help with your device.");
+    replaying_ = false;
 
     scroll_track_ = widgets::box(parent, 312, kTrackY, 3, kTrackHeight, 0x33335A, 2);
     scroll_thumb_ = widgets::box(parent, 312, 28, 3, 38, 0x818CF8, 2);
@@ -78,6 +155,7 @@ void ChatView::append_assistant_message(const std::string &text)
 {
     if (!container_ || !fonts_)
         return;
+    save_history(false, text);
     constexpr lv_coord_t bubble_width = 190;
     constexpr lv_coord_t text_width = 168;
     constexpr lv_coord_t pad_x = 10;
@@ -97,6 +175,7 @@ void ChatView::append_user_message(const std::string &text)
 {
     if (!container_ || !fonts_)
         return;
+    save_history(true, text);
     constexpr lv_coord_t text_max_width = 198 - kUserBubblePadX * 2;
     const lv_point_t text_size = measure_text(text, fonts_->font_12(), text_max_width);
     const ChatBubbleLayout layout = user_bubble_layout(text_size.x, text_size.y);
