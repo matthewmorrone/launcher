@@ -132,6 +132,11 @@ void UILaunchPage::init_input_group()
     bind_home_input_group();
 }
 
+const Launch *UILaunchPage::active_launcher()
+{
+    return active_launch_page ? active_launch_page->launch_ : nullptr;
+}
+
 UILaunchPage::UILaunchPage(Launch *launch)
     : home_base(), launch_(launch)
 {
@@ -249,6 +254,7 @@ void UILaunchPage::on_owned_obj_deleted(lv_event_t *event) noexcept
         auto *self = static_cast<UILaunchPage *>(lv_event_get_user_data(event));
         lv_obj_t *target = static_cast<lv_obj_t *>(lv_event_get_target(event));
         if (!self || !target || target != lv_event_get_current_target(event)) return;
+        if (self->folder_path_label_ == target) self->folder_path_label_ = nullptr;
         const bool recover_gif = launcher_startup_should_recover_deleted_gif(
             self->startup_gif_ == target, self->startup_gif_done_);
         if (self->startup_logo_scr_ == target) self->startup_logo_scr_ = nullptr;
@@ -306,6 +312,8 @@ void UILaunchPage::refresh_carousel()
     if (!launch_)
         return;
 
+    if (folder_path_label_) lv_label_set_text(folder_path_label_, launch_->folder_title());
+
     set_page_slider_position(launch_->current_app_index());
 
     for (size_t slot = 0; slot < launcher_carousel_layout::kPanelCount; ++slot) {
@@ -331,7 +339,7 @@ void UILaunchPage::reload_home_icons(const std::vector<std::string> &icon_paths)
 
 void UILaunchPage::launch_selected_app()
 {
-    if (launch_)
+    if (launch_ && navigation_.keyboard_navigation_enabled())
         launch_->launch_app();
 }
 

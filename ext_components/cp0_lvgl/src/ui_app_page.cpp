@@ -655,6 +655,7 @@ void AppTopBarNetworkComponent::on_create(lv_obj_t *obj)
     lv_obj_set_style_text_font(band_label_, &lv_font_montserrat_12, 0);
     lv_obj_set_style_text_color(band_label_, lv_color_hex(0x33CC33), 0);
     lv_label_set_text(band_label_, "2.4");
+    lv_obj_add_flag(band_label_, LV_OBJ_FLAG_HIDDEN);
     set_visible(false);
 }
 
@@ -679,8 +680,12 @@ void AppTopBarNetworkComponent::refresh()
     cp0_wifi_status_t status{};
     if (cp0_wifi_status_read(&status) != 0) status = {};
     bool external = false;
+    struct stat device_info{};
+    const bool waveshare_attached = stat(
+        "/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_38:44:BE:0E:9E:74-if00",
+        &device_info) == 0;
     struct stat info{};
-    if (stat("/run/waveshare/link.status", &info) == 0 &&
+    if (waveshare_attached && stat("/run/waveshare/link.status", &info) == 0 &&
         std::time(nullptr) - info.st_mtime >= 0 &&
         std::time(nullptr) - info.st_mtime < 8) {
         if (FILE *file = std::fopen("/run/waveshare/link.status", "r")) {
@@ -696,7 +701,7 @@ void AppTopBarNetworkComponent::refresh()
     }
     if (band_label_) {
         lv_label_set_text(band_label_, external ? "5.0" : "2.4");
-        if (status.connected) lv_obj_remove_flag(band_label_, LV_OBJ_FLAG_HIDDEN);
+        if (waveshare_attached && status.connected) lv_obj_remove_flag(band_label_, LV_OBJ_FLAG_HIDDEN);
         else lv_obj_add_flag(band_label_, LV_OBJ_FLAG_HIDDEN);
     }
     static constexpr int THRESHOLDS[] = {1, 30, 60, 80};

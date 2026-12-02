@@ -24,6 +24,13 @@ void LauncherToast::show_persistent(const char *text) noexcept
     ++hold_hint_shows;
 }
 
+void LauncherToast::show_hold(const char *text, uint32_t elapsed, uint32_t duration,
+                              const char *release_text) noexcept
+{
+    assert(elapsed <= duration);
+    show_persistent(release_text && elapsed >= duration ? release_text : text);
+}
+
 void LauncherToast::hide() { ++hold_hint_hides; }
 
 void LauncherToast::shutdown() {}
@@ -46,6 +53,8 @@ static int backlight_suspends;
 static int backlight_restores;
 static bool fail_backlight_write;
 static std::string screensaver_timeout = "0";
+static bool sink_muted = false;
+static std::string lock_timeout_override;
 
 decltype(cp0_signal_config_api) cp0_signal_config_api;
 decltype(cp0_signal_audio_api) cp0_signal_audio_api;
@@ -190,7 +199,7 @@ static void test_hold_gesture_enters_lock()
     advance(1);
     ::timer_cb(s_timer);
     assert(hold_hint_shows == 1);
-    assert(std::strcmp(hold_hint_text, "Hold TAB for 3s to lock") == 0);
+    assert(std::strcmp(hold_hint_text, "Keep holding TAB to lock (3s)") == 0);
     advance(2499);
     ::timer_cb(s_timer);
     assert(!ui_screensaver_is_active());
@@ -573,11 +582,14 @@ int main()
                        static_cast<lv_event_code_t>(LV_EVENT_KEYBOARD), nullptr);
     cp0_keyboard_set_global_key_handler([](const key_item *) { ++global_events; });
     cp0_keyboard_set_key_filter(previous_filter);
-    cp0_signal_config_api.append([](std::list<std::string>, std::function<void(int, std::string)> reply) {
-        if (reply) reply(0, screensaver_timeout);
+    cp0_signal_config_api.append([](std::list<std::string> args, std::function<void(int, std::string)> reply) {
+        const bool lock = args.size() >= 2 && *std::next(args.begin()) == "lock_time";
+        if (reply) reply(0, lock && !lock_timeout_override.empty() ? lock_timeout_override : screensaver_timeout);
     });
-    cp0_signal_audio_api.append([](std::list<std::string>, std::function<void(int, std::string)> reply) {
-        if (reply) reply(0, "");
+    cp0_signal_audio_api.append([](std::list<std::string> args, std::function<void(int, std::string)> reply) {
+        if (args.front() == "MuteToggle") sink_muted = !sink_muted;
+        if (reply) reply(0, args.front() == "MuteRead" || args.front() == "MuteToggle"
+                               ? (sink_muted ? "1" : "0") : "");
     });
     cp0_signal_filesystem_api.append([](std::list<std::string> arguments, std::function<void(int, std::string)> reply) {
         if (reply) reply(0, arguments.back() == "lockscreen.png"
@@ -608,6 +620,36 @@ int main()
     assert(s_timer && s_overlay);
     assert(s_background_cache.image());
     test_background_cache();
+
+    if (std::getenv("TEST_LOCK_AUDIO_ONLY")) {
+        set_battery(100);
+        for (bool previous_mute : {false, true}) {
+            sink_muted = previous_mute;
+            enter_lockscreen(true);
+            assert(sink_muted);
+            unlock_screensaver();
+            assert(sink_muted == previous_mute);
+        }
+        sink_muted = false;
+        lock_timeout_override = "60";
+        screensaver_timeout = "10";
+        s_model.note_activity(lv_tick_get());
+        enter_lockscreen();
+        assert(!sink_muted);
+        advance(60000);
+        ::timer_cb(s_timer);
+        assert(sink_muted);
+        unlock_screensaver();
+        assert(!sink_muted);
+        enter_lockscreen(true);
+        assert(sink_muted);
+        ui_screensaver_deinit();
+        assert(!sink_muted);
+        lv_display_delete(display);
+        lv_deinit();
+        std::puts("Lock audio, delayed lock, unlock, and teardown checks passed");
+        return 0;
+    }
 
     set_battery(20);
     init_warning();
@@ -700,6 +742,16 @@ int main()
     lv_obj_delete(message_label);
     advance(250);
     assert(message_label && visible());
+    sink_muted = false;
+    enter_lockscreen(true);
+    assert(sink_muted);
+    stop_screensaver();
+    assert(!sink_muted);
+    sink_muted = true;
+    enter_lockscreen(true);
+    stop_screensaver();
+    assert(sink_muted);
+    sink_muted = false;
     test_hold_gesture_enters_lock();
     test_screensaver_panel();
     test_unlock_restarts_idle_timeout();

@@ -35,6 +35,14 @@ int main()
     assert(screensaver_timeout_from_config(true, "-1") == 30);
     assert(screensaver_timeout_from_config(false, "0") == 30);
 
+    ScreensaverModel progress;
+    assert(progress.hold_elapsed_ms(1000) == 0);
+    progress.observe_hold_key(KEY_TAB, false, UINT32_MAX - 999);
+    assert(progress.hold_elapsed_ms(500) == 1500);
+    progress.observe_hold_key(KEY_TAB, false, 600);
+    assert(progress.hold_elapsed_ms(2000) == 3000);
+    progress.observe_hold_key(KEY_TAB, true, 2100);
+    assert(progress.hold_elapsed_ms(2200) == 0);
     ScreensaverModel model;
     model.reset(1000);
     assert(!model.active());

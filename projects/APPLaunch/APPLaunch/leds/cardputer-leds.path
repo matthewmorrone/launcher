@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch Cardputer status LED preference
+
+[Path]
+PathChanged=/home/pi/.config/cardputerzero
+Unit=cardputer-leds.service
+
+[Install]
+WantedBy=multi-user.target

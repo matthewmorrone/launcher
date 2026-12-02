@@ -32,6 +32,13 @@ public:
                              bool force_callback_available,
                              bool return_home_enabled = true);
 
+    uint32_t hold_elapsed_ms(uint32_t now) const {
+        if (!holding_) return 0;
+        const uint32_t elapsed = now - down_tick_;
+        return elapsed < FORCE_HOME_DELAY_MS ? elapsed : FORCE_HOME_DELAY_MS;
+    }
+    bool hint_owned() const { return hint_owned_; }
+
     bool holding() const { return holding_; }
 
 private:

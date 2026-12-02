@@ -323,6 +323,15 @@ void UILaunchPage::create_app_container(lv_obj_t *parent)
     left_arrow_button_ = left_arrow;
     right_arrow_button_ = right_arrow;
 
+    folder_path_label_ = lv_label_create(container);
+    if (folder_path_label_) {
+        lv_obj_align(folder_path_label_, LV_ALIGN_TOP_LEFT, 7, 0);
+        lv_obj_set_style_text_font(folder_path_label_, &lv_font_montserrat_10, 0);
+        lv_obj_set_style_text_color(folder_path_label_, lv_color_hex(0xB8BEC8), 0);
+        lv_label_set_text(folder_path_label_, launch_ ? launch_->folder_title() : "Apps");
+        lv_obj_add_event_cb(folder_path_label_, on_owned_obj_deleted, LV_EVENT_DELETE, this);
+    }
+
     lv_obj_add_event_cb(carousel_elements_[kCardLeft], on_app_clicked, LV_EVENT_CLICKED, this);
     lv_obj_add_event_cb(carousel_elements_[kCardCenter], on_app_clicked, LV_EVENT_CLICKED, this);
     lv_obj_add_event_cb(carousel_elements_[kCardRight], on_app_clicked, LV_EVENT_CLICKED, this);

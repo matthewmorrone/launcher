@@ -27,7 +27,6 @@
 #include "settings_value_page.hpp"
 #include "settings_volume_page.hpp"
 #include "settings_wifi_page.hpp"
-#include "settings_shortcuts_page.hpp"
 #include "settings_tree_types.hpp"
 #include "settings_extport.hpp"
 #include "../model/setup_value_policy.hpp"
@@ -55,6 +54,7 @@ void preference_toggle(int cmd, void *data, const char *name) {
     else if (cmd == SettingApiActivate) cp0_preference_set(name, !enabled);
 }
 void keypress_sound_api(int cmd, void *data) { preference_toggle(cmd, data, "keypress-sounds"); }
+void status_leds_api(int cmd, void *data) { preference_toggle(cmd, data, "status-leds"); }
 void motion_wake_api(int cmd, void *data) { preference_toggle(cmd, data, "wake-on-move"); }
 
 bool wifi_power_state   = false;
@@ -625,12 +625,8 @@ void UISettingTreePage::create_page_detail()
     settings_tree_factory_context() = &mode_tree;
     NodeIter root                   = mode_tree.set_head(SettingEntry{"Settings"});
 
-    mode_tree.append_child(root, SettingEntry{"Shortcuts", settings_shortcuts_page_factory,
-                                               PageType::FullCustom});
-
     {
         NodeIter screen = mode_tree.append_child(root, SettingEntry{"Screen", roller_page_factory});
-        mode_tree.append_child(screen, SettingEntry{"Wake on move", motion_wake_api, true});
         {
             NodeIter brightness = mode_tree.append_child(screen, SettingEntry{"Brightness", brightness_page3_factory});
             append_brightness_options(mode_tree, brightness);
@@ -646,57 +642,19 @@ void UISettingTreePage::create_page_detail()
             mode_tree.append_child(dark_time, SettingEntry{"1 min"});
             mode_tree.append_child(dark_time, SettingEntry{"5 min"});
         }
+        mode_tree.append_child(screen, SettingEntry{"Wake on move", motion_wake_api, true});
+        mode_tree.append_child(screen, SettingEntry{"Status LED", status_leds_api, true});
     }
 
     {
         NodeIter speaker = mode_tree.append_child(
             root, SettingEntry{"Speaker", roller_page_factory});
-        mode_tree.append_child(speaker, SettingEntry{"Keypress sounds", keypress_sound_api, true});
         NodeIter volume = mode_tree.append_child(speaker, SettingEntry{"Volume", volume_page3_factory, PageType::FullCustom});
         for (int index = 0; index < setup_values::volume_metric(setup_values::VolumeMetric::OptionCount); ++index) {
             mode_tree.append_child(
                 volume, SettingEntry{std::to_string(setup_values::volume_percent(index)) + "%"});
         }
-    }
-
-    {
-        NodeIter wifi = mode_tree.append_child(root, SettingEntry{"Wi-Fi", roller_page_factory});
-        mode_tree.append_child(wifi, SettingEntry{"Enable", wifi_power_api, true});
-        mode_tree.append_child(wifi, SettingEntry{"Networks", wifi_scan_page3_factory, PageType::FullCustom});
-        mode_tree.append_child(wifi,
-                               SettingEntry{"Join Hidden Network", wifi_add_hidden_page_factory, PageType::FullCustom});
-    }
-
-    {
-        NodeIter ethernet = mode_tree.append_child(root, SettingEntry{"Ethernet", roller_page_factory});
-        NodeIter ethernet_enable =
-            mode_tree.append_child(ethernet, SettingEntry{"Enable", ethernet_enabled_api, true});
-        ethernet_enable->status_read_policy = SettingStatusReadPolicy::Direct;
-        mode_tree.append_child(
-            ethernet, SettingEntry{"Info", settings_ethernet_page_factory, PageType::FullCustom});
-    }
-
-    {
-        NodeIter bluetooth = mode_tree.append_child(root, SettingEntry{"Bluetooth", bluetooth_roller_page_factory});
-        mode_tree.append_child(bluetooth, SettingEntry{"Power", bluetooth_power_api, true});
-        mode_tree.append_child(bluetooth, SettingEntry{"Alias: ", bluetooth_alias_page_factory});
-        mode_tree.append_child(bluetooth, SettingEntry{"Discoverable", bluetooth_discoverable_api, true});
-        mode_tree.append_child(bluetooth, SettingEntry{"Named Only", bluetooth_named_only_api, true});
-        mode_tree.append_child(bluetooth,
-                               SettingEntry{"Paired Devices", bluetooth_connected_page_factory, PageType::FullCustom});
-        mode_tree.append_child(bluetooth, SettingEntry{"Scan", bluetooth_scan_page_factory, PageType::FullCustom});
-    }
-
-    {
-        NodeIter ext_port = mode_tree.append_child(root, SettingEntry{"ExtPort", roller_page_factory});
-        mode_tree.append_child(
-            ext_port,
-            SettingEntry{"Ext 5V", std::bind(&ext_port_com, "EXT5V", std::placeholders::_1,
-                                              std::placeholders::_2), true});
-        mode_tree.append_child(
-            ext_port,
-            SettingEntry{"Grove 5V", std::bind(&ext_port_com, "GROVE5V", std::placeholders::_1,
-                                                std::placeholders::_2), true});
+        mode_tree.append_child(speaker, SettingEntry{"Keypress sounds", keypress_sound_api, true});
     }
 
     {
@@ -711,25 +669,40 @@ void UISettingTreePage::create_page_detail()
 #endif
     }
 
+    {
+        NodeIter wifi = mode_tree.append_child(root, SettingEntry{"Wi-Fi", roller_page_factory});
+        mode_tree.append_child(wifi, SettingEntry{"Enable", wifi_power_api, true});
+        mode_tree.append_child(wifi, SettingEntry{"Networks", wifi_scan_page3_factory, PageType::FullCustom});
+        mode_tree.append_child(wifi,
+                               SettingEntry{"Join Hidden Network", wifi_add_hidden_page_factory, PageType::FullCustom});
+    }
+
+    {
+        NodeIter bluetooth = mode_tree.append_child(root, SettingEntry{"Bluetooth", bluetooth_roller_page_factory});
+        mode_tree.append_child(bluetooth, SettingEntry{"Power", bluetooth_power_api, true});
+        mode_tree.append_child(bluetooth,
+                               SettingEntry{"Paired Devices", bluetooth_connected_page_factory, PageType::FullCustom});
+        mode_tree.append_child(bluetooth, SettingEntry{"Scan", bluetooth_scan_page_factory, PageType::FullCustom});
+        mode_tree.append_child(bluetooth, SettingEntry{"Named Only", bluetooth_named_only_api, true});
+        mode_tree.append_child(bluetooth, SettingEntry{"Discoverable", bluetooth_discoverable_api, true});
+        mode_tree.append_child(bluetooth, SettingEntry{"Alias: ", bluetooth_alias_page_factory});
+    }
+
+    {
+        NodeIter ethernet = mode_tree.append_child(root, SettingEntry{"Ethernet", roller_page_factory});
+        NodeIter ethernet_enable =
+            mode_tree.append_child(ethernet, SettingEntry{"Enable", ethernet_enabled_api, true});
+        ethernet_enable->status_read_policy = SettingStatusReadPolicy::Direct;
+        mode_tree.append_child(
+            ethernet, SettingEntry{"Info", settings_ethernet_page_factory, PageType::FullCustom});
+    }
+
 #ifdef LAUNCHER_BUILD
     mode_tree.append_child(root, SettingEntry{"Launcher", roller_page_factory});
 #endif
 
     {
-        NodeIter developer = mode_tree.append_child(root, SettingEntry{"Developer", roller_page_factory});
-        SettingEntry adb_entry{"ADB", LvSettingAdbGuidePage3::toggle_setting, true};
-        adb_entry.status_read_policy = SettingStatusReadPolicy::Direct;
-        mode_tree.append_child(developer, std::move(adb_entry));
-        mode_tree.append_child(developer, SettingEntry{"ADB guide", adb_guide_page_factory, PageType::FullCustom});
-    }
-
-    {
-        mode_tree.append_child(root, SettingEntry{"User", settings_account_page_factory, PageType::FullCustom});
-    }
-    {
         NodeIter date_time = mode_tree.append_child(root, SettingEntry{"Date & Time", roller_page_factory});
-        mode_tree.append_child(date_time,
-                               SettingEntry{"Info", settings_rtc_info_page_factory, PageType::FullCustom});
         SettingEntry ntp_entry{"Network Time", settings_rtc_ntp_api, true};
         ntp_entry.status_read_policy = SettingStatusReadPolicy::Direct;
         mode_tree.append_child(date_time, std::move(ntp_entry));
@@ -765,6 +738,12 @@ void UISettingTreePage::create_page_detail()
             mode_tree.append_child(write_rtc, SettingEntry{"Yes"});
             mode_tree.append_child(write_rtc, SettingEntry{"No"});
         }
+        mode_tree.append_child(date_time,
+                               SettingEntry{"Info", settings_rtc_info_page_factory, PageType::FullCustom});
+    }
+
+    {
+        mode_tree.append_child(root, SettingEntry{"User", settings_account_page_factory, PageType::FullCustom});
     }
 
     {
@@ -773,12 +752,30 @@ void UISettingTreePage::create_page_detail()
                                SettingEntry{"Software", settings_update_page_factory, PageType::FullCustom});
         mode_tree.append_child(system,
                                SettingEntry{"Storage", settings_storage_page_factory, PageType::FullCustom});
-        mode_tree.append_child(system,
-                               SettingEntry{"Licenses", settings_credit_page_factory, PageType::FullCustom});
         settings_t12b::append_boot_action_child(
             mode_tree, system, settings_t12b::boot_actions::Action::Reboot, confirm_page3_factory);
+        mode_tree.append_child(system,
+                               SettingEntry{"Licenses", settings_credit_page_factory, PageType::FullCustom});
+    }
+    {
+        NodeIter ext_port = mode_tree.append_child(root, SettingEntry{"ExtPort", roller_page_factory});
+        mode_tree.append_child(
+            ext_port,
+            SettingEntry{"Ext 5V", std::bind(&ext_port_com, "EXT5V", std::placeholders::_1,
+                                              std::placeholders::_2), true});
+        mode_tree.append_child(
+            ext_port,
+            SettingEntry{"Grove 5V", std::bind(&ext_port_com, "GROVE5V", std::placeholders::_1,
+                                                std::placeholders::_2), true});
     }
 
+    {
+        NodeIter developer = mode_tree.append_child(root, SettingEntry{"Developer", roller_page_factory});
+        SettingEntry adb_entry{"ADB", LvSettingAdbGuidePage3::toggle_setting, true};
+        adb_entry.status_read_policy = SettingStatusReadPolicy::Direct;
+        mode_tree.append_child(developer, std::move(adb_entry));
+        mode_tree.append_child(developer, SettingEntry{"ADB guide", adb_guide_page_factory, PageType::FullCustom});
+    }
 }
 
 void UISettingTreePage::back_home(void *data)

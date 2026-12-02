@@ -60,6 +60,12 @@ public:
     ScreensaverHoldDecision poll_hold(uint32_t now);
 
     bool active() const { return active_; }
+    uint32_t hold_elapsed_ms(uint32_t now) const {
+        if (!hold_pending_) return 0;
+        const uint32_t elapsed = now - hold_down_tick_;
+        return elapsed < screen_off_hold_ms() ? elapsed : screen_off_hold_ms();
+    }
+
     bool hold_pending() const { return hold_pending_; }
     bool hold_hint_visible() const { return hold_hint_shown_; }
     bool foreground() const { return foreground_; }

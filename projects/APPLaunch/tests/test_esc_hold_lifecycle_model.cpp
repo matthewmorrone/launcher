@@ -11,6 +11,14 @@
 
 int main()
 {
+    EscHoldLifecycleModel progress;
+    assert(progress.hold_elapsed_ms(1000) == 0);
+    progress.press(UINT32_MAX - 999);
+    assert(progress.hold_elapsed_ms(500) == 1500);
+    progress.press(600);
+    assert(progress.hold_elapsed_ms(2000) == 3000);
+    progress.release();
+    assert(progress.hold_elapsed_ms(2200) == 0);
     EscHoldLifecycleModel model;
     assert(model.press(1000));
     assert(!model.press(1400));

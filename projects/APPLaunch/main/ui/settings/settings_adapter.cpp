@@ -5,6 +5,7 @@
  */
 
 #include "settings_adapter.hpp"
+#include "settings_shortcuts_page.hpp"
 
 #include "cp0_lvgl_app.h"
 #include "hal_lvgl_bsp.h"
@@ -322,6 +323,8 @@ bool populate_launcher_children(Tree &tree, const NodeIter &parent)
 {
 #ifdef LAUNCHER_BUILD
     tree.erase_children(parent);
+    tree.append_child(parent, SettingEntry{"Shortcuts", settings_shortcuts_page_factory,
+                                          PageType::FullCustom});
     std::size_t count = 0;
     const AppDescriptor *entries = launcher_app_registry_entries(&count);
     if (count > 0 && !entries) return false;

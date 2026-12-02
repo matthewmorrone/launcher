@@ -79,6 +79,7 @@ void LauncherToast::show(const char *text) noexcept
     if (!ensure_created())
         return;
 
+    if (progress_) lv_obj_add_flag(progress_, LV_OBJ_FLAG_HIDDEN);
     lv_label_set_text(label_, text ? text : "");
     lv_obj_set_height(container_, text && std::strchr(text, '\n') ? kMultilineHeight : kHeight);
     lv_obj_center(label_);
@@ -105,6 +106,37 @@ void LauncherToast::show_persistent(const char *text) noexcept
     if (hide_timer_) lv_timer_pause(hide_timer_);
 }
 
+void LauncherToast::show_hold(const char *text, uint32_t elapsed_ms, uint32_t duration_ms,
+                              const char *release_text) noexcept
+{
+    try {
+        show_persistent(release_text && elapsed_ms >= duration_ms ? release_text : text);
+        if (!container_ || !label_) return;
+        if (!progress_) {
+            progress_ = lv_bar_create(container_);
+            if (!progress_) return;
+            lv_obj_remove_style_all(progress_);
+            lv_obj_set_size(progress_, kWidth - 24, 6);
+            lv_obj_align(progress_, LV_ALIGN_BOTTOM_MID, 0, -6);
+            lv_obj_set_style_bg_color(progress_, lv_color_hex(0x395778), LV_PART_MAIN);
+            lv_obj_set_style_bg_opa(progress_, LV_OPA_COVER, LV_PART_MAIN);
+            lv_obj_set_style_radius(progress_, 3, LV_PART_MAIN);
+            lv_obj_set_style_bg_color(progress_, lv_color_hex(0xF0B429), LV_PART_INDICATOR);
+            lv_obj_set_style_bg_opa(progress_, LV_OPA_COVER, LV_PART_INDICATOR);
+            lv_obj_set_style_radius(progress_, 3, LV_PART_INDICATOR);
+            lv_bar_set_range(progress_, 0, 1000);
+        }
+        lv_obj_set_height(container_, 52);
+        lv_obj_align(label_, LV_ALIGN_TOP_MID, 0, 4);
+        const uint32_t elapsed = elapsed_ms < duration_ms ? elapsed_ms : duration_ms;
+        const int value = duration_ms ? static_cast<int>((uint64_t{elapsed} * 1000) / duration_ms) : 1000;
+        lv_bar_set_value(progress_, value, LV_ANIM_OFF);
+        lv_obj_clear_flag(progress_, LV_OBJ_FLAG_HIDDEN);
+    } catch (...) {
+        hide();
+    }
+}
+
 void LauncherToast::hide()
 {
     if (container_)
@@ -123,6 +155,7 @@ void LauncherToast::shutdown()
     }
     container_ = nullptr;
     label_ = nullptr;
+    progress_ = nullptr;
 }
 
 void LauncherToast::hide_timer_cb(lv_timer_t *timer) noexcept
@@ -145,6 +178,7 @@ void LauncherToast::container_delete_cb(lv_event_t *event) noexcept
             return;
         toast->container_ = nullptr;
         toast->label_ = nullptr;
+        toast->progress_ = nullptr;
         if (toast->hide_timer_) {
             lv_timer_delete(toast->hide_timer_);
             toast->hide_timer_ = nullptr;

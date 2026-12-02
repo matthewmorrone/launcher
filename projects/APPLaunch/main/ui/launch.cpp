@@ -17,8 +17,18 @@
 #include "ui_loading.h"
 #include "cp0_lvgl_app.h"
 #include "sample_log.h"
+#include "launcher_platform.hpp"
+#include "launcher_toast.h"
+#include "launcher_folder_editor.hpp"
+#include "model/folder_edit_model.hpp"
+#include <filesystem>
 
+#include <algorithm>
+#include <cstdio>
 #include <exception>
+#include <fstream>
+#include <map>
+#include <set>
 #include <functional>
 #include <memory>
 #include <stdexcept>
@@ -44,16 +54,60 @@ void Launch::bind_ui()
     launcher_app_registry_set_changed_callback(app_registry_changed_cb, this);
     rebuild_builtin_apps();
     applications_load();
+    rebuild_folder_view();
+    write_apps_dump();
     reload_home_icons();
 
     app_directory_watcher_.start([this] { applications_reload(); });
+    layout_timer_ = lv_timer_create(layout_timer_cb, 1000, this);
+    command_timer_ = lv_timer_create(command_timer_cb, 200, this);
     esc_ui_watchdog_.start();
     esc_hold_hint_controller().set_force_home_callback(esc_force_home_cb, this);
 }
 
 void Launch::launch_app()
 {
-    const app *selected = app_at_index(current_app);
+    launch_app(app_at_index(current_app));
+}
+
+std::string Launch::shortcut_app(unsigned slot)
+{
+    std::string name;
+    cp0_signal_config_api({"GetStr", "app_shortcut_" + std::to_string(slot), ""},
+        [&](int result, std::string value) {
+            if (result == 0) name = std::move(value);
+        });
+    return name;
+}
+
+bool Launch::set_shortcut_app(unsigned slot, const std::string &app_name)
+{
+    bool saved = false;
+    cp0_signal_config_api({"SetManyAndSave", "app_shortcut_" + std::to_string(slot), app_name},
+        [&](int result, std::string) { saved = result == 0; });
+    return saved;
+}
+
+std::vector<std::string> Launch::shortcut_app_names() const
+{
+    std::vector<std::string> names;
+    for (const auto &item : app_list) names.push_back(item.Name);
+    std::sort(names.begin(), names.end());
+    names.erase(std::unique(names.begin(), names.end()), names.end());
+    return names;
+}
+
+void Launch::launch_shortcut(unsigned slot)
+{
+    const auto name = shortcut_app(slot);
+    if (name.empty()) return;
+    const auto found = std::find_if(app_list.begin(), app_list.end(),
+        [&](const app &item) { return item.Name == name; });
+    if (found != app_list.end()) launch_app(&*found);
+}
+
+void Launch::launch_app(const app *selected)
+{
     if (!selected) return;
 
     try {
@@ -195,7 +249,7 @@ void Launch::select_previous_app()
 
 std::size_t Launch::app_count() const
 {
-    return app_list.size();
+    return visible_apps_.size();
 }
 
 std::size_t Launch::current_app_index() const
@@ -231,22 +285,226 @@ void Launch::reload_home_icons()
     if (normalized >= 0) current_app = normalized;
 
     std::vector<std::string> icon_paths;
-    icon_paths.reserve(app_list.size());
-    for (const app &item : app_list)
-        icon_paths.push_back(item.Icon);
+    icon_paths.reserve(visible_apps_.size());
+    for (const app *item : visible_apps_)
+        icon_paths.push_back(item->Icon);
     if (auto page = launch_page_.lock()) page->reload_home_icons(icon_paths);
 }
 
 void Launch::applications_reload()
 {
+    const app *selected = app_at_index(current_app);
+    const std::string selected_name = selected ? selected->Name : "";
     rebuild_builtin_apps();
     applications_load();
+    rebuild_folder_view();
+    write_apps_dump();
+    for (std::size_t i = 0; i < visible_apps_.size(); ++i)
+        if (visible_apps_[i]->Name == selected_name) current_app = static_cast<int>(i);
     reload_home_icons();
+}
+
+const char *Launch::folder_title() const
+{
+    return folder_.empty() ? "Apps" : folder_.c_str();
+}
+
+void Launch::rebuild_folder_view()
+{
+    using launcher_folders::Folder;
+    const launcher_layout::Layout layout = launcher_layout::load();
+    layout_stamp_ = launcher_layout::stamp();
+    if (folder_entries_.empty()) {
+        folder_entries_.emplace_back("Home", "share/images/folder_parent_100.png", "", false);
+        folder_entries_.back().launch = [](Launch *owner) { owner->leave_folder(); };
+    }
+    auto folder_icon = [&layout](const std::string &title) -> std::string {
+        const std::string custom = layout.icon(title);
+        if (custom.empty()) return "share/images/folder_100.png";
+        if (custom.rfind("A:", 0) == 0) return custom;
+        const std::string resolved = launcher_platform::path(custom);
+        return resolved.empty() ? "share/images/folder_100.png" : resolved;
+    };
+    auto folder_entry = [this, &folder_icon](const std::string &title) -> const app * {
+        const std::string icon = folder_icon(title);
+        for (auto it = std::next(folder_entries_.begin()); it != folder_entries_.end(); ++it)
+            if (it->Name == title) {
+                it->Icon = icon;
+                return &*it;
+            }
+        folder_entries_.emplace_back(title, icon, "", false);
+        folder_entries_.back().launch = [title](Launch *owner) { owner->open_folder(title); };
+        return &folder_entries_.back();
+    };
+
+    std::map<std::string, std::string> explicit_folder;
+    for (const auto &entry : layout.folders)
+        for (const auto &name : entry.second) explicit_folder.emplace(name, entry.first);
+    std::set<std::string> explicit_root;
+    for (const auto &item : layout.home)
+        if (!item.folder) explicit_root.insert(item.name);
+
+    std::vector<std::pair<const app *, std::string>> placed;
+    for (const auto &item : app_list) {
+        if (layout.hidden.count(item.Name) && !launcher_layout::protected_app(item.Name)) continue;
+        std::string title;
+        const auto found = explicit_folder.find(item.Name);
+        if (found != explicit_folder.end()) {
+            title = found->second;
+        } else if (!explicit_root.count(item.Name)) {
+            const Folder def = launcher_folders::classify(item.Name);
+            if (def != Folder::Root) title = launcher_folders::title(def);
+        }
+        placed.emplace_back(&item, std::move(title));
+    }
+
+    visible_apps_.clear();
+    if (folder_.empty()) {
+        std::set<std::string> used;
+        auto populated = [&](const std::string &title) {
+            return std::any_of(placed.begin(), placed.end(),
+                               [&](const auto &entry) { return entry.second == title; });
+        };
+        auto add_app = [&](const app *item) {
+            if (used.insert("a:" + item->Name).second) visible_apps_.push_back(item);
+        };
+        auto add_folder = [&](const std::string &title) {
+            if (!title.empty() && populated(title) && used.insert("f:" + title).second)
+                visible_apps_.push_back(folder_entry(title));
+        };
+        for (const auto &item : layout.home) {
+            if (item.folder) {
+                add_folder(item.name);
+                continue;
+            }
+            for (const auto &entry : placed)
+                if (entry.second.empty() && entry.first->Name == item.name) {
+                    add_app(entry.first);
+                    break;
+                }
+        }
+        for (const auto &entry : placed)
+            if (entry.second.empty()) add_app(entry.first);
+        for (const auto &definition : launcher_folders::definitions) add_folder(definition.title);
+        for (const auto &entry : layout.folders) add_folder(entry.first);
+        for (const auto &entry : placed) add_folder(entry.second);
+    } else {
+        visible_apps_.push_back(&folder_entries_.front());
+        std::set<const app *> used;
+        if (const auto *names = layout.folder(folder_))
+            for (const auto &name : *names)
+                for (const auto &entry : placed)
+                    if (entry.second == folder_ && entry.first->Name == name) {
+                        if (used.insert(entry.first).second) visible_apps_.push_back(entry.first);
+                        break;
+                    }
+        for (const auto &entry : placed)
+            if (entry.second == folder_ && used.insert(entry.first).second) visible_apps_.push_back(entry.first);
+        if (visible_apps_.size() == 1) {
+            folder_.clear();
+            current_app = root_selection_;
+            rebuild_folder_view();
+        }
+    }
+}
+
+void Launch::write_apps_dump() const
+{
+    const std::string path = launcher_layout::apps_dump_path();
+    const std::string tmp = path + ".tmp";
+    {
+        std::ofstream out(tmp, std::ios::trunc);
+        if (!out) return;
+        for (const auto &item : app_list) {
+            const launcher_folders::Folder def = launcher_folders::classify(item.Name);
+            out << item.Name << '\t' << item.Icon << '\t'
+                << (def == launcher_folders::Folder::Root ? "" : launcher_folders::title(def)) << '\n';
+        }
+    }
+    std::rename(tmp.c_str(), path.c_str());
+}
+
+void Launch::layout_timer_cb(lv_timer_t *timer)
+{
+    auto *self = static_cast<Launch *>(lv_timer_get_user_data(timer));
+    if (!self) return;
+    try {
+        if (launcher_layout::stamp() != self->layout_stamp_) self->applications_reload();
+    } catch (...) {
+    }
+}
+
+void Launch::command_timer_cb(lv_timer_t *timer)
+{
+    auto *self = static_cast<Launch *>(lv_timer_get_user_data(timer));
+    if (!self) return;
+    try {
+        const std::string path = launcher_layout::command_path();
+        std::ifstream in(path);
+        if (!in) return;
+        std::string line;
+        std::getline(in, line);
+        in.close();
+        std::remove(path.c_str());
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        self->run_command(line);
+    } catch (...) {
+    }
+}
+
+void Launch::run_command(const std::string &line)
+{
+    const auto space = line.find(' ');
+    const std::string verb = line.substr(0, space);
+    const std::string arg = space == std::string::npos ? std::string() : line.substr(space + 1);
+    SLOGI("[CMD] %s", line.c_str());
+    if (verb == "toast" || verb == "toastp") {
+        if (arg.empty()) launcher_toast().hide();
+        else if (verb == "toastp") launcher_toast().show_persistent(arg.c_str());
+        else launcher_toast().show(arg.c_str());
+        return;
+    }
+    if (page_lifecycle_.state() != LauncherPageState::HOME) return;
+    if (verb == "open") {
+        for (const auto &item : app_list) {
+            if (item.Name == arg) {
+                launch_app(&item);
+                return;
+            }
+        }
+        for (const auto &entry : folder_entries_) {
+            if (entry.Name == arg) {
+                open_folder(arg);
+                return;
+            }
+        }
+    } else if (verb == "home") {
+        leave_folder();
+    }
+}
+
+void Launch::open_folder(const std::string &folder)
+{
+    root_selection_ = current_app;
+    folder_ = folder;
+    current_app = 1;
+    rebuild_folder_view();
+    reload_home_icons();
+}
+
+bool Launch::leave_folder()
+{
+    if (folder_.empty()) return false;
+    folder_.clear();
+    current_app = root_selection_;
+    rebuild_folder_view();
+    reload_home_icons();
+    return true;
 }
 
 int Launch::normalized_app_index(int index) const
 {
-    int size = static_cast<int>(app_list.size());
+    int size = static_cast<int>(visible_apps_.size());
     if (size == 0)
         return -1;
 
@@ -260,7 +518,7 @@ const app *Launch::app_at_index(int index) const
     if (normalized < 0)
         return nullptr;
 
-    return &*std::next(app_list.begin(), normalized);
+    return visible_apps_[static_cast<std::size_t>(normalized)];
 }
 
 void Launch::esc_force_home_cb(void *user_data) noexcept
@@ -277,13 +535,91 @@ void Launch::esc_force_home_cb(void *user_data) noexcept
 
 Launch::~Launch()
 {
+    folder_editor_.reset();
     launcher_app_registry_clear_changed_callback(app_registry_changed_cb, this);
     esc_hold_hint_controller().set_force_home_callback(nullptr, nullptr);
     esc_hold_hint_controller().set_return_home_enabled(false);
     esc_ui_watchdog_.shutdown();
     app_directory_watcher_.stop();
+    if (layout_timer_) lv_timer_delete(layout_timer_);
+    layout_timer_ = nullptr;
+    if (command_timer_) lv_timer_delete(command_timer_);
+    command_timer_ = nullptr;
     page_lifecycle_.stop();
     lv_async_call_cancel(lv_go_back_home, this);
+}
+
+void Launch::edit_selected_folder()
+{
+    const app *selected = app_at_index(current_app);
+    std::string title = folder_;
+    if (title.empty() && selected) {
+        for (auto it = std::next(folder_entries_.begin()); it != folder_entries_.end(); ++it)
+            if (&*it == selected) { title = it->Name; break; }
+    }
+    if (title.empty()) return;
+    std::vector<std::pair<std::string, std::string>> icons{{"Default folder", ""}};
+    std::set<std::string> seen;
+    for (const auto &entry : app_list) {
+        lv_image_header_t info{};
+        if (seen.insert(entry.Icon).second && lv_image_decoder_get_info(entry.Icon.c_str(), &info) == LV_RESULT_OK)
+            icons.emplace_back(entry.Name, entry.Icon);
+    }
+    std::error_code error;
+    const std::string icon_dir = launcher_platform::path("share/images/folder-icons");
+    for (std::filesystem::directory_iterator it(icon_dir, error), end; !error && it != end; it.increment(error)) {
+        if (it->path().extension() != ".png") continue;
+        const std::string ref = "A:/share/images/folder-icons/" + it->path().filename().string();
+        icons.emplace_back("Saved " + it->path().stem().string().substr(0, 8), ref);
+    }
+    auto folder = std::make_shared<std::string>(title);
+    folder_editor_ = std::make_shared<LauncherFolderEditor>(title, std::move(icons),
+        [this, folder](int action, const std::string &value) -> std::string {
+            auto layout = launcher_layout::load();
+            std::set<std::string> placed = layout.hidden;
+            for (const auto &entry : layout.home) if (!entry.folder) placed.insert(entry.name);
+            for (const auto &entry : layout.folders) placed.insert(entry.second.begin(), entry.second.end());
+            for (const auto &entry : app_list) {
+                if (!placed.insert(entry.Name).second) continue;
+                const auto category = launcher_folders::classify(entry.Name);
+                if (category == launcher_folders::Folder::Root) layout.home.push_back({false, entry.Name});
+                else layout.folder_mut(launcher_folders::title(category)).push_back(entry.Name);
+            }
+            auto add_home = [&layout](const std::string &name, bool is_folder) {
+                for (const auto &entry : layout.home) if (entry.folder == is_folder && entry.name == name) return;
+                layout.home.push_back({is_folder, name});
+            };
+            if (folder_.empty()) {
+                std::vector<launcher_layout::HomeItem> home;
+                for (const auto *entry : visible_apps_) {
+                    bool is_folder = false;
+                    for (const auto &candidate : folder_entries_) if (&candidate == entry) { is_folder = true; break; }
+                    home.push_back({is_folder, entry->Name});
+                }
+                layout.home = std::move(home);
+            }
+            for (const auto &entry : layout.folders) if (!entry.second.empty()) add_home(entry.first, true);
+            std::string renamed = *folder;
+            if (action == 0) {
+                auto message = folder_edit::rename(layout, *folder, value);
+                if (!message.empty()) return message;
+                renamed = value;
+                const auto first = renamed.find_first_not_of(' ');
+                renamed = renamed.substr(first, renamed.find_last_not_of(' ') - first + 1);
+            } else if (action == 1) {
+                bool found = false;
+                for (auto &entry : layout.icons) if (entry.first == *folder) { entry.second = value; found = true; }
+                if (!found) layout.icons.emplace_back(*folder, value);
+            } else if (!folder_edit::move(layout, *folder, action == 2 ? -1 : 1)) {
+                return action == 2 ? "Already first in the list" : "Already last in the list";
+            }
+            const auto message = folder_edit::save(layout);
+            if (!message.empty()) return message;
+            if (folder_ == *folder) folder_ = renamed;
+            *folder = renamed;
+            applications_reload();
+            return {};
+        });
 }
 
 Launch::Launch() = default;
@@ -300,7 +636,6 @@ void Launch::rebuild_builtin_apps()
     launcher_append_enabled_builtin_apps(app_list);
 
     fixed_count = app_list.size();
-    current_app = normalized_app_index(current_app);
 }
 
 void Launch::app_registry_changed_cb(void *user_data) noexcept

@@ -3,6 +3,8 @@
 #include <array>
 #include <functional>
 #include <memory>
+#include <string>
+#include <vector>
 
 #include "settings_tree_types.hpp"
 #define LVGL_COMPONENTS_ROLLER1_ONLY
@@ -24,13 +26,22 @@ private:
     void handle_keyboard(lv_event_t *event);
     void render();
     NodeIter node_;
-    std::array<lv_obj_t *, 8> rows_{};
+    struct ShortcutRow {
+        lv_obj_t *background = nullptr;
+        lv_obj_t *action = nullptr;
+        lv_obj_t *binding = nullptr;
+    };
+    std::array<ShortcutRow, 8> rows_{};
     lv_obj_t *title_ = nullptr;
     lv_obj_t *help_ = nullptr;
     lv_obj_t *keyboard_root_ = nullptr;
     lv_event_dsc_t *keyboard_event_dsc_ = nullptr;
     unsigned selected_ = 0;
-    bool capturing_ = false;
+    unsigned app_index_ = 0;
+    bool picking_app_ = false;
+    bool save_failed_ = false;
+    std::array<std::string, 10> assignments_;
+    std::vector<std::string> app_names_;
     static void keyboard_event_cb(lv_event_t *event);
 };
 

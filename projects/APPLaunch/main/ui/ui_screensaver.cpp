@@ -31,10 +31,10 @@
 namespace {
 
 constexpr uint32_t kIdleCheckMs = 500;
-constexpr uint32_t kHoldPollMs = 100;
+constexpr uint32_t kHoldPollMs = 50;
 constexpr uint32_t kExitAnimationMs = 350;
 /* Shown once the idle TAB hold matures past the model's hint delay. */
-constexpr const char *kHoldHintText = "Hold TAB for 3s to lock";
+constexpr const char *kHoldHintText = "Keep holding TAB to lock (3s)";
 
 class LockscreenBackgroundCache
 {
@@ -92,6 +92,8 @@ LockscreenBackgroundCache s_background_cache;
 /* Raw backlight value captured when the panel is forced dark, or -1 while the
  * backlight is under normal control. */
 int s_screen_off_backlight_raw = -1;
+int s_lockscreen_previous_mute = -1;
+bool lock_required(uint32_t now);
 
 struct ScreensaverPanel
 {
@@ -237,6 +239,26 @@ void release_screen_off_backlight() noexcept
     }
 }
 
+void suspend_lockscreen_audio() noexcept
+{
+    if (s_lockscreen_previous_mute >= 0) return;
+    try {
+        s_lockscreen_previous_mute = launcher_media_controls::suspend_audio();
+    } catch (...) {
+    }
+}
+
+void restore_lockscreen_audio() noexcept
+{
+    if (s_lockscreen_previous_mute < 0) return;
+    const int previous = s_lockscreen_previous_mute;
+    s_lockscreen_previous_mute = -1;
+    try {
+        launcher_media_controls::restore_audio(previous);
+    } catch (...) {
+    }
+}
+
 void suspend_system_sound() noexcept
 {
     try {
@@ -290,6 +312,7 @@ void curtain_exit_anim_exec(void *object, int32_t y) noexcept
 void finish_screensaver_exit() noexcept
 {
     (void)finish_system_sound_prepare();
+    restore_lockscreen_audio();
     release_screen_off_backlight();
     try {
         if (s_overlay) {
@@ -338,6 +361,7 @@ void overlay_delete_cb(lv_event_t *event) noexcept
         s_model.deactivate();
     s_manual_lock = false;
     s_model.note_activity(lv_tick_get());
+        restore_lockscreen_audio();
         release_screen_off_backlight();
         update_timer_period();
     } catch (...) {
@@ -345,6 +369,7 @@ void overlay_delete_cb(lv_event_t *event) noexcept
         if (s_hint) lv_obj_delete(s_hint);
         s_hint = nullptr;
         s_exiting = false;
+        restore_lockscreen_audio();
         release_screen_off_backlight();
         update_timer_period();
         try {
@@ -493,6 +518,7 @@ void enter_lockscreen(bool manual = false)
     s_lock.reset(now);
     launcher_battery_ui::refresh_visibility();
 
+    if (lock_required(now)) suspend_lockscreen_audio();
     suspend_system_sound();
     suspend_screen_off_backlight();
     play_lockscreen_sound("lock.mp3");
@@ -546,6 +572,7 @@ void timer_cb(lv_timer_t *timer) noexcept
         else s_motion.reset();
     } else s_motion.reset();
     if (s_model.active()) {
+        if (lock_required(now)) suspend_lockscreen_audio();
         // A lock already earned by inactivity or requested manually stays locked.
         if (moved && !lock_required(now)) {
             stop_screensaver();
@@ -563,8 +590,9 @@ void timer_cb(lv_timer_t *timer) noexcept
     }
     if (moved) s_model.note_activity(now);
     const ScreensaverHoldDecision hold = s_model.poll_hold(now);
-    if (hold.show_hint)
-        launcher_toast().show_persistent(kHoldHintText);
+    if (s_model.hold_hint_visible())
+        launcher_toast().show_hold(kHoldHintText, s_model.hold_elapsed_ms(now),
+                                   ScreensaverModel::screen_off_hold_ms());
     if (hold.fire) {
         enter_lockscreen(true);
         return;
@@ -631,6 +659,7 @@ extern "C" int ui_screensaver_filter_key(const struct key_item *item)
         return 1;
 
     if (s_model.active()) {
+        if (lock_required(now)) suspend_lockscreen_audio();
         // A blanked display is not necessarily locked yet. Consume the wake
         // key so it cannot accidentally activate the app underneath.
         if (pressed && !lock_required(now)) {

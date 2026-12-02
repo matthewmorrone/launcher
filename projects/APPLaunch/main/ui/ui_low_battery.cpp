@@ -24,6 +24,20 @@ constexpr uint32_t kFlashMs = 500;
 constexpr uint32_t kBatteryRefreshMs = 3000;
 
 LowBatteryFlow flow;
+int low_streak = 0;
+
+void feed(const cp0_battery_info_t &info, uint32_t now)
+{
+    bool valid = info.valid != 0 && info.soc >= 0 && info.soc <= 100 && info.voltage_mv >= 2500;
+    if (valid && info.soc <= 20) {
+        if (info.voltage_mv >= 3850 || ++low_streak < 2) valid = false;
+    } else {
+        low_streak = 0;
+    }
+    if (!valid && info.valid != 0) return;
+    flow.update(valid, info.soc, (info.flags & 1) != 0, now);
+}
+
 LowBatteryWarning rendered_warning = LowBatteryWarning::None;
 lv_obj_t *overlay = nullptr;
 lv_obj_t *tint = nullptr;
@@ -276,7 +290,7 @@ void timer_cb(lv_timer_t *timer) noexcept
     if (refresh_due) {
         battery_refresh_tick = now;
         const cp0_battery_info_t info = cp0_battery_read();
-        flow.update(info.valid != 0, info.soc, (info.flags & 1) != 0, now);
+        feed(info, now);
     }
     if (flow.take_shutdown_due(now)) {
         cp0_system_shutdown();
@@ -327,7 +341,7 @@ void update_warning(const cp0_battery_info_t &info)
 {
     try {
     const uint32_t now = lv_tick_get();
-    flow.update(info.valid != 0, info.soc, (info.flags & 1) != 0, now);
+    feed(info, now);
     render(now, true);
     } catch (...) {
         if (overlay)

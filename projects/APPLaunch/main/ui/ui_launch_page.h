@@ -24,6 +24,7 @@ public:
     explicit UILaunchPage(Launch *launch);
     ~UILaunchPage();
 
+    static const Launch *active_launcher();
     void show_home_screen();
     void load_home_screen();
     void start_startup_gif();
@@ -118,6 +119,7 @@ private:
     lv_obj_t *left_arrow_button_ = nullptr;
     lv_obj_t *right_arrow_button_ = nullptr;
     lv_obj_t *carousel_container_ = nullptr;
+    lv_obj_t *folder_path_label_ = nullptr;
     lv_timer_t *startup_sound_timer_ = nullptr;
     lv_timer_t *startup_delay_timer_ = nullptr;
     StartupTimerContext *startup_sound_context_ = nullptr;

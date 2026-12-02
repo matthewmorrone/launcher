@@ -14,7 +14,7 @@
 
 namespace {
 
-constexpr uint32_t kPollPeriodMs = 100;
+constexpr uint32_t kPollPeriodMs = 50;
 
 } // namespace
 
@@ -84,8 +84,10 @@ void EscHoldHintController::poll(lv_timer_t *timer)
         lv_tick_get(), cp0_esc_state_read() != 0, force_home_callback_ != nullptr,
         return_home_enabled_);
     if (decision.hide_hint) launcher_toast().hide();
-    if (decision.show_hint)
-        launcher_toast().show_persistent("Hold ESC 3s to return home");
+    if (model_.hint_owned())
+        launcher_toast().show_hold("Keep holding ESC for home (3s)",
+                                   model_.hold_elapsed_ms(lv_tick_get()),
+                                   EscHoldLifecycleModel::FORCE_HOME_DELAY_MS);
     if (decision.force_home) {
         ForceHomeCallback callback = force_home_callback_;
         void *user_data = force_home_user_data_;

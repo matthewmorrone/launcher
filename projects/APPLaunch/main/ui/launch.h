@@ -12,6 +12,8 @@
 #include "ui_loading.h"
 #include "esc_ui_watchdog.h"
 #include "model/launcher_navigation_model.hpp"
+#include "model/launcher_folder_model.hpp"
+#include "model/launcher_layout.hpp"
 #include "terminal_help_factory.hpp"
 
 #include <cstddef>
@@ -69,10 +71,18 @@ public:
     std::size_t current_app_index() const;
     const app *carousel_slot_app(size_t slot) const;
     void launch_app();
+    bool leave_folder();
+    void edit_selected_folder();
+    const char *folder_title() const;
+    void launch_shortcut(unsigned slot);
+    static std::string shortcut_app(unsigned slot);
+    static bool set_shortcut_app(unsigned slot, const std::string &app_name);
+    std::vector<std::string> shortcut_app_names() const;
 
 private:
     friend struct app;
 
+    void launch_app(const app *selected);
     void go_back_home();
     bool begin_page_launch();
     void abort_page_launch() noexcept;
@@ -80,6 +90,12 @@ private:
                                  TerminalHelpFactory help_factory = nullptr);
     void launch_Exec(const std::string &exec, bool keep_root = false);
     void applications_load();
+    void rebuild_folder_view();
+    void open_folder(const std::string &folder);
+    void write_apps_dump() const;
+    static void layout_timer_cb(lv_timer_t *timer);
+    static void command_timer_cb(lv_timer_t *timer);
+    void run_command(const std::string &line);
     void refresh_home_carousel();
     void reload_home_icons();
     void applications_reload();
@@ -99,7 +115,15 @@ private:
     int fixed_count = 0;
     bool bound_ = false;
     std::list<app> app_list;
+    std::list<app> folder_entries_;
+    std::vector<const app *> visible_apps_;
+    std::string folder_;
+    std::string layout_stamp_;
+    lv_timer_t *layout_timer_ = nullptr;
+    lv_timer_t *command_timer_ = nullptr;
+    int root_selection_ = 2;
     std::shared_ptr<void> app_Page;
+    std::shared_ptr<void> folder_editor_;
 };
 
 template <class PageT>

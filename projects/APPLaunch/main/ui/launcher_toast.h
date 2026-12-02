@@ -13,6 +13,8 @@ class LauncherToast
 public:
     void show(const char *text) noexcept;
     void show_persistent(const char *text) noexcept;
+    void show_hold(const char *text, uint32_t elapsed_ms, uint32_t duration_ms,
+                   const char *release_text = nullptr) noexcept;
     void hide();
     void shutdown();
 
@@ -24,6 +26,7 @@ private:
 
     lv_obj_t *container_ = nullptr;
     lv_obj_t *label_ = nullptr;
+    lv_obj_t *progress_ = nullptr;
     lv_timer_t *hide_timer_ = nullptr;
 };
 

@@ -5,6 +5,7 @@
  */
 
 #include "ui_launch_page.h"
+#include "launch.h"
 
 #include "hal_lvgl_bsp.h"
 #include "input_keys.h"
@@ -75,6 +76,26 @@ void UILaunchPage::handle_home_key(lv_event_t *event)
         return;
     }
 
+    constexpr uint32_t modifiers = KBD_MOD_SHIFT | KBD_MOD_CTRL | KBD_MOD_ALT |
+                                   KBD_MOD_LOGO | KBD_MOD_FN;
+    const uint32_t mods = elm->mods & modifiers;
+    const uint32_t key = elm->key_code;
+    if (elm->key_state == KBD_KEY_PRESSED && launch_ &&
+        navigation_.keyboard_navigation_enabled()) {
+        if (key == KEY_E && mods == 0) {
+            launch_->edit_selected_folder();
+            return;
+        }
+        if (key >= KEY_F1 && key <= KEY_F10 && (mods == 0 || mods == KBD_MOD_FN)) {
+            launch_->launch_shortcut(key - KEY_F1);
+            return;
+        }
+        if (key >= KEY_1 && key <= KEY_0 && mods == KBD_MOD_FN) {
+            launch_->launch_shortcut(key - KEY_1);
+            return;
+        }
+    }
+
     uint32_t code = elm->semantic_key ? elm->semantic_key : fzxc_to_arrow(elm->key_code);
 
     SLOGI("[LAUNCHER] main_key_switch raw=%u->code=%u state=%s sym=%s",
@@ -88,10 +109,24 @@ void UILaunchPage::handle_home_key(lv_event_t *event)
         switch (code)
         {
         case KEY_UP:
-            break;
+        {
+            if (navigation_.keyboard_navigation_enabled())
+            {
+                audio_play_switch();
+                switch_right();
+            }
+        }
+        break;
 
         case KEY_DOWN:
-            break;
+        {
+            if (navigation_.keyboard_navigation_enabled())
+            {
+                audio_play_switch();
+                switch_left();
+            }
+        }
+        break;
 
         case KEY_LEFT:
         {
@@ -116,6 +151,11 @@ void UILaunchPage::handle_home_key(lv_event_t *event)
         default:
             break;
         }
+    }
+    else if ((code == KEY_ESC || code == KEY_BACKSPACE) && launch_ &&
+             navigation_.keyboard_navigation_enabled())
+    {
+        launch_->leave_folder();
     }
     else if (code == KEY_ENTER)
     {

@@ -202,6 +202,36 @@ bool toggle_mute()
     return muted;
 }
 
+int audio_mute_request(const char *command)
+{
+    int result = -1;
+    cp0_signal_audio_api({command}, [&](int code, std::string data) {
+        int parsed = -1;
+        if (code == 0 && LauncherMediaControlsModel::parse_int(data, parsed) &&
+            (parsed == 0 || parsed == 1)) {
+            result = parsed;
+            model.set_mute(parsed != 0);
+        }
+    });
+    return result;
+}
+
+int suspend_audio()
+{
+    const int previous = audio_mute_request("MuteRead");
+    if (previous < 0) return -1;
+    if (previous == 0 && audio_mute_request("MuteToggle") != 1) return -1;
+    return previous;
+}
+
+void restore_audio(int previous_mute)
+{
+    if (previous_mute != 0 && previous_mute != 1) return;
+    const int current = audio_mute_request("MuteRead");
+    if (current >= 0 && current != previous_mute)
+        (void)audio_mute_request("MuteToggle");
+}
+
 bool restore_startup_backlight()
 {
     std::lock_guard<std::mutex> operation_lock(brightness_control::operation_mutex());

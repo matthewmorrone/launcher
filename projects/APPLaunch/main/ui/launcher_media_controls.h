@@ -17,6 +17,9 @@ int adjust_volume(int delta_percent);
 int adjust_brightness(int delta_percent);
 bool toggle_mute();
 
+int suspend_audio();
+void restore_audio(int previous_mute);
+
 // Apply saved brightness at startup, defaulting to maximum for missing/invalid
 // values. Does not persist changes or reuse a screen-off hardware reading.
 bool restore_startup_backlight();

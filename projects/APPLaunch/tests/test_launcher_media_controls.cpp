@@ -236,5 +236,19 @@ int main()
     backlight_write_failed = false;
     assert(config_writes == previous_config_writes);
 
+    sink_muted = false;
+    const int volume_before_lock = sink_volume;
+    const int writes_before_lock = config_writes;
+    const int mute_before_lock = launcher_media_controls::suspend_audio();
+    assert(mute_before_lock == 0 && sink_muted);
+    launcher_media_controls::restore_audio(mute_before_lock);
+    assert(!sink_muted && sink_volume == volume_before_lock && config_writes == writes_before_lock);
+    sink_muted = true;
+    const int previously_muted = launcher_media_controls::suspend_audio();
+    assert(previously_muted == 1 && sink_muted);
+    launcher_media_controls::restore_audio(previously_muted);
+    assert(sink_muted);
+    launcher_media_controls::restore_audio(-1);
+    assert(sink_muted);
     return 0;
 }
