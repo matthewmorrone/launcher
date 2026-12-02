@@ -42,6 +42,8 @@ inline std::string save(const launcher_layout::Layout &layout)
     }
     for (const auto &entry : layout.icons)
         if (!entry.second.empty()) out << "icon\t" << entry.first << '\t' << entry.second << '\n';
+    for (const auto &entry : layout.app_icons)
+        if (!entry.second.empty()) out << "appicon\t" << entry.first << '\t' << entry.second << '\n';
     for (const auto &entry : layout.home)
         out << "home\t" << (entry.folder ? "folder" : "app") << '\t' << entry.name << '\n';
     for (const auto &name : layout.hidden) out << "hide\t" << name << '\n';

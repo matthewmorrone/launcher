@@ -70,6 +70,36 @@ lv_color32_t sample_bilinear(const lv_draw_buf_t &source, uint32_t output_x,
     return result;
 }
 
+void blend_pixel(lv_color32_t &dst, const lv_color32_t &src, float opacity)
+{
+    const float sa = src.alpha / 255.0f * opacity;
+    const float da = dst.alpha / 255.0f;
+    const float out_a = sa + da * (1.0f - sa);
+    if (out_a <= 0.0f) return;
+    dst.red = rounded_byte((src.red * sa + dst.red * da * (1.0f - sa)) / out_a);
+    dst.green = rounded_byte((src.green * sa + dst.green * da * (1.0f - sa)) / out_a);
+    dst.blue = rounded_byte((src.blue * sa + dst.blue * da * (1.0f - sa)) / out_a);
+    dst.alpha = rounded_byte(out_a * 255.0f);
+}
+
+void overlay(lv_draw_buf_t *base, const lv_draw_buf_t *top, int32_t left, int32_t y_top,
+             bool shadow)
+{
+    for (uint32_t y = 0; y < top->header.h; ++y) {
+        const auto *src = static_cast<const lv_color32_t *>(lv_draw_buf_goto_xy(top, 0, y));
+        const int32_t dy = y_top + static_cast<int32_t>(y);
+        if (dy < 0 || dy >= static_cast<int32_t>(base->header.h)) continue;
+        auto *dst = static_cast<lv_color32_t *>(lv_draw_buf_goto_xy(base, 0, dy));
+        for (uint32_t x = 0; x < top->header.w; ++x) {
+            const int32_t dx = left + static_cast<int32_t>(x);
+            if (dx < 0 || dx >= static_cast<int32_t>(base->header.w)) continue;
+            lv_color32_t pixel = src[x];
+            if (shadow) pixel.red = pixel.green = pixel.blue = 0;
+            blend_pixel(dst[dx], pixel, shadow ? 0.45f : 1.0f);
+        }
+    }
+}
+
 } // namespace
 
 void HomeIconBufferPool::DrawBufferDeleter::operator()(lv_draw_buf_t *buffer) const noexcept
@@ -132,6 +162,19 @@ void HomeIconBufferPool::swap(HomeIconBufferPool &other) noexcept
 HomeIconBufferPool::DrawBufferPtr
 HomeIconBufferPool::decode_and_prepare(const std::string &path, uint32_t size)
 {
+    static constexpr char kFolderPrefix[] = "folder+";
+    if (path.rfind(kFolderPrefix, 0) == 0) {
+        DrawBufferPtr base = decode_and_prepare("A:/share/images/folder_100.png", size);
+        const uint32_t inner_size = size * 52 / 100;
+        DrawBufferPtr inner = decode_and_prepare(path.substr(sizeof(kFolderPrefix) - 1), inner_size);
+        if (!base || !inner) return base;
+        const int32_t left = static_cast<int32_t>((size - inner_size) / 2);
+        const int32_t top = static_cast<int32_t>(size * 36 / 100);
+        const int32_t offset = std::max<int32_t>(1, static_cast<int32_t>(size) / 50);
+        overlay(base.get(), inner.get(), left + offset / 2, top + offset, true);
+        overlay(base.get(), inner.get(), left, top, false);
+        return base;
+    }
     lv_image_decoder_dsc_t decoder{};
     lv_image_decoder_args_t args{};
     args.no_cache = true;

@@ -21,6 +21,21 @@ struct Layout {
     std::vector<std::pair<std::string, std::vector<std::string>>> folders;
     std::set<std::string> hidden;
     std::vector<std::pair<std::string, std::string>> icons;
+    std::vector<std::pair<std::string, std::string>> app_icons;
+
+    std::string app_icon(const std::string &name) const
+    {
+        for (const auto &entry : app_icons)
+            if (entry.first == name) return entry.second;
+        return {};
+    }
+
+    void set_app_icon(const std::string &name, const std::string &ref)
+    {
+        for (auto it = app_icons.begin(); it != app_icons.end(); ++it)
+            if (it->first == name) { app_icons.erase(it); break; }
+        if (!ref.empty()) app_icons.emplace_back(name, ref);
+    }
 
     std::string icon(const std::string &title) const
     {
@@ -87,6 +102,8 @@ inline Layout load()
             layout.folder_mut(parts[1]);
         else if (parts.size() == 3 && parts[0] == "icon" && !parts[1].empty() && !parts[2].empty())
             layout.icons.emplace_back(parts[1], parts[2]);
+        else if (parts.size() == 3 && parts[0] == "appicon" && !parts[1].empty() && !parts[2].empty())
+            layout.app_icons.emplace_back(parts[1], parts[2]);
         else if (parts.size() == 2 && parts[0] == "hide" && !parts[1].empty())
             layout.hidden.insert(parts[1]);
     }

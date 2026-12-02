@@ -13,9 +13,13 @@
 class LauncherFolderEditor {
 public:
     using Update = std::function<std::string(int, const std::string &)>;
-    LauncherFolderEditor(std::string title, std::vector<std::pair<std::string, std::string>> icons, Update update)
-        : title_(std::move(title)), icons_(std::move(icons)), update_(std::move(update))
+    LauncherFolderEditor(std::string title, std::vector<std::pair<std::string, std::string>> icons, Update update,
+                         bool icon_only = false, const std::string &current_icon = {})
+        : title_(std::move(title)), icons_(std::move(icons)), update_(std::move(update)), icon_only_(icon_only)
     {
+        for (unsigned i = 0; i < icons_.size(); ++i)
+            if (!current_icon.empty() && icons_[i].second == current_icon) { icon_ = i; break; }
+        if (icon_only_) mode_ = 2;
         previous_context_ = cp0_keyboard_get_input_context();
         previous_intercept_ = cp0_keyboard_get_lvgl_keypad_intercept();
         cp0_keyboard_set_input_context(KBD_INPUT_CONTEXT_TEXT);
@@ -30,7 +34,22 @@ public:
         lv_obj_set_style_pad_all(root_, 0, 0);
         lv_obj_remove_flag(root_, LV_OBJ_FLAG_SCROLLABLE);
         heading_ = label(10, 4, 300, 20, &lv_font_montserrat_16);
-        for (unsigned i = 0; i < rows_.size(); ++i) rows_[i] = label(10, 31 + i * 21, 295, 20, &lv_font_montserrat_14);
+        for (unsigned i = 0; i < cards_.size(); ++i) {
+            auto *card = lv_obj_create(root_);
+            lv_obj_set_size(card, 186, 46);
+            lv_obj_set_pos(card, 124, 38 + i * 56);
+            lv_obj_set_style_radius(card, 10, 0);
+            lv_obj_set_style_bg_color(card, lv_color_hex(0x1b2230), 0);
+            lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
+            lv_obj_set_style_border_width(card, 2, 0);
+            lv_obj_set_style_border_color(card, lv_color_hex(0x1b2230), 0);
+            lv_obj_set_style_pad_all(card, 0, 0);
+            lv_obj_remove_flag(card, LV_OBJ_FLAG_SCROLLABLE);
+            auto *text = lv_label_create(card);
+            lv_obj_set_style_text_font(text, &lv_font_montserrat_16, 0);
+            lv_obj_align(text, LV_ALIGN_LEFT_MID, 14, 0);
+            cards_[i] = card; rows_[i] = text;
+        }
         input_ = lv_textarea_create(root_);
         lv_obj_set_pos(input_, 10, 60);
         lv_obj_set_size(input_, 300, 38);
@@ -38,8 +57,8 @@ public:
         lv_textarea_set_max_length(input_, 48);
         lv_obj_set_style_text_font(input_, &lv_font_montserrat_14, 0);
         preview_ = lv_image_create(root_);
-        lv_obj_set_pos(preview_, 240, 66);
-        lv_image_set_scale(preview_, 154);
+        lv_obj_set_pos(preview_, 10, 38);
+        lv_image_set_scale(preview_, 256);
         for (unsigned i = 0; i < cells_.size(); ++i) {
             auto *cell = lv_obj_create(root_);
             lv_obj_set_size(cell, kCellW, kCellH);
@@ -82,22 +101,24 @@ private:
     }
     void render()
     {
-        const std::string heading = mode_ == 1 ? "Rename: " + title_ : mode_ == 2 ? "Icon: " + (icons_.empty() ? title_ : icons_[icon_].first) : "Edit folder: " + title_;
+        const std::string heading = mode_ == 1 ? "Rename: " + title_ : title_;
         lv_label_set_text(heading_, heading.c_str());
         lv_obj_add_flag(input_, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(preview_, LV_OBJ_FLAG_HIDDEN);
-        const char *menu[] = {"Rename", "Change icon", "Move left", "Move right", "Done"};
-        for (unsigned i = 0; i < rows_.size(); ++i) {
-            lv_obj_add_flag(rows_[i], LV_OBJ_FLAG_HIDDEN);
-            if (mode_ == 1) continue;
-            if (mode_ == 2) continue;
-            const unsigned index = i;
-            lv_obj_remove_flag(rows_[i], LV_OBJ_FLAG_HIDDEN);
-            lv_obj_set_width(rows_[i], 295);
-            const bool selected = index == selected_;
-            const std::string text = std::string(selected ? "> " : "  ") + menu[index];
-            lv_label_set_text(rows_[i], text.c_str());
+        const char *menu[] = {LV_SYMBOL_IMAGE "   Change icon", LV_SYMBOL_EDIT "   Rename"};
+        for (unsigned i = 0; i < cards_.size(); ++i) {
+            if (mode_ != 0) { lv_obj_add_flag(cards_[i], LV_OBJ_FLAG_HIDDEN); continue; }
+            lv_obj_remove_flag(cards_[i], LV_OBJ_FLAG_HIDDEN);
+            const bool selected = i == selected_;
+            lv_label_set_text(rows_[i], menu[i]);
             lv_obj_set_style_text_color(rows_[i], lv_color_hex(selected ? 0x6fdcf0 : 0xe9eef5), 0);
+            lv_obj_set_style_border_color(cards_[i], lv_color_hex(selected ? 0x6fdcf0 : 0x1b2230), 0);
+            lv_obj_set_style_bg_color(cards_[i], lv_color_hex(selected ? 0x23324a : 0x1b2230), 0);
+        }
+        if (mode_ == 0) {
+            const std::string &current = icons_.empty() ? std::string() : icons_[icon_].second;
+            lv_image_set_src(preview_, current.empty() ? "A:/share/images/folder_100.png" : current.c_str());
+            lv_obj_remove_flag(preview_, LV_OBJ_FLAG_HIDDEN);
         }
         if (mode_ == 1) lv_obj_remove_flag(input_, LV_OBJ_FLAG_HIDDEN);
         const unsigned first = (icon_ / kCols / kRows) * kCols * kRows;
@@ -114,8 +135,7 @@ private:
             lv_obj_set_style_bg_opa(cells_[i], selected ? LV_OPA_20 : LV_OPA_TRANSP, 0);
             lv_obj_set_style_bg_color(cells_[i], lv_color_hex(0x6fdcf0), 0);
         }
-        const char *help = mode_ == 1 ? "Type name | Enter save | Esc cancel" : mode_ == 2 ? "Arrows choose | Enter save | Esc back" : "Up/Down | Enter choose | Esc done";
-        lv_label_set_text(footer_, message_.empty() ? help : message_.c_str());
+        lv_label_set_text(footer_, message_.c_str());
     }
     void handle(const key_item &key)
     {
@@ -133,7 +153,7 @@ private:
         }
         message_.clear();
         if (code == KEY_ESC) {
-            if (mode_) mode_ = 0;
+            if (mode_ && !icon_only_) mode_ = 0;
             else closing_ = true;
         } else if (code == KEY_ENTER && key.key_state == KBD_KEY_PRESSED) {
             if (mode_ == 1) {
@@ -142,14 +162,13 @@ private:
                 if (message_.empty()) { title_ = name; mode_ = 0; message_ = "Name saved"; }
             } else if (mode_ == 2) {
                 message_ = update_(1, icons_[icon_].second);
-                if (message_.empty()) { mode_ = 0; message_ = "Icon saved"; }
-            } else if (selected_ == 0) {
-                mode_ = 1; lv_textarea_set_text(input_, ""); lv_textarea_set_placeholder_text(input_, title_.c_str());
-            } else if (selected_ == 1) mode_ = 2;
-            else if (selected_ == 4) closing_ = true;
+                if (message_.empty()) {
+                    if (icon_only_) closing_ = true;
+                    else { mode_ = 0; message_ = "Icon saved"; }
+                }
+            } else if (selected_ == 0) mode_ = 2;
             else {
-                message_ = update_(selected_ == 2 ? 2 : 3, "");
-                if (message_.empty()) message_ = "Position saved";
+                mode_ = 1; lv_textarea_set_text(input_, ""); lv_textarea_set_placeholder_text(input_, title_.c_str());
             }
         } else if (mode_ == 1) {
             if (key.key_code == KEY_BACKSPACE) lv_textarea_delete_char(input_);
@@ -167,7 +186,7 @@ private:
                     icon_ = static_cast<unsigned>(next);
                 }
             } else {
-                const unsigned count = 5;
+                const unsigned count = 2;
                 selected_ = (code == KEY_UP || code == KEY_LEFT) ? (selected_ + count - 1) % count : (selected_ + 1) % count;
             }
         }
@@ -187,11 +206,12 @@ private:
     int mode_ = 0;
     unsigned selected_ = 0, icon_ = 0;
     bool closing_ = false;
+    bool icon_only_ = false;
     decltype(cp0_keyboard_get_input_context()) previous_context_;
     int previous_intercept_ = 0;
     lv_obj_t *root_ = nullptr, *screen_ = nullptr, *heading_ = nullptr, *input_ = nullptr, *preview_ = nullptr, *footer_ = nullptr;
     static constexpr unsigned kCols = 7, kRows = 3, kCellW = 44, kCellH = 40;
-    std::array<lv_obj_t *, 5> rows_{};
+    std::array<lv_obj_t *, 2> rows_{}, cards_{};
     std::array<lv_obj_t *, kCols * kRows> cells_{}, imgs_{};
     lv_event_dsc_t *event_ = nullptr;
 };

@@ -41,6 +41,7 @@ struct app
 {
     std::string Name;
     std::string Icon;
+    std::string BaseIcon;
     std::string Exec;
     std::function<void(Launch *)> launch;
 
@@ -73,6 +74,7 @@ public:
     void launch_app();
     bool leave_folder();
     void edit_selected_folder();
+    void edit_selected_app(const app &target);
     const char *folder_title() const;
     void launch_shortcut(unsigned slot);
     static std::string shortcut_app(unsigned slot);

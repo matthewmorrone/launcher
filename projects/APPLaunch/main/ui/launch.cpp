@@ -314,6 +314,18 @@ void Launch::rebuild_folder_view()
     using launcher_folders::Folder;
     const launcher_layout::Layout layout = launcher_layout::load();
     layout_stamp_ = launcher_layout::stamp();
+    for (auto &item : app_list) {
+        if (item.BaseIcon.empty()) item.BaseIcon = item.Icon;
+        const std::string custom = layout.app_icon(item.Name);
+        if (custom.empty() || launcher_layout::protected_app(item.Name)) {
+            item.Icon = item.BaseIcon;
+        } else if (custom.rfind("A:", 0) == 0) {
+            item.Icon = custom;
+        } else {
+            const std::string resolved = launcher_platform::path(custom);
+            item.Icon = resolved.empty() ? item.BaseIcon : resolved;
+        }
+    }
     if (folder_entries_.empty()) {
         folder_entries_.emplace_back("Home", "share/images/folder_parent_100.png", "", false);
         folder_entries_.back().launch = [](Launch *owner) { owner->leave_folder(); };
@@ -321,9 +333,9 @@ void Launch::rebuild_folder_view()
     auto folder_icon = [&layout](const std::string &title) -> std::string {
         const std::string custom = layout.icon(title);
         if (custom.empty()) return "share/images/folder_100.png";
-        if (custom.rfind("A:", 0) == 0) return custom;
+        if (custom.rfind("A:", 0) == 0) return "folder+" + custom;
         const std::string resolved = launcher_platform::path(custom);
-        return resolved.empty() ? "share/images/folder_100.png" : resolved;
+        return resolved.empty() ? "share/images/folder_100.png" : "folder+" + resolved;
     };
     auto folder_entry = [this, &folder_icon](const std::string &title) -> const app * {
         const std::string icon = folder_icon(title);
@@ -417,7 +429,7 @@ void Launch::write_apps_dump() const
         if (!out) return;
         for (const auto &item : app_list) {
             const launcher_folders::Folder def = launcher_folders::classify(item.Name);
-            out << item.Name << '\t' << item.Icon << '\t'
+            out << item.Name << '\t' << (item.BaseIcon.empty() ? item.Icon : item.BaseIcon) << '\t'
                 << (def == launcher_folders::Folder::Root ? "" : launcher_folders::title(def)) << '\n';
         }
     }
@@ -552,18 +564,29 @@ Launch::~Launch()
 void Launch::edit_selected_folder()
 {
     const app *selected = app_at_index(current_app);
-    std::string title = folder_;
-    if (title.empty() && selected) {
+    std::string title;
+    bool is_folder_target = false;
+    if (selected) {
         for (auto it = std::next(folder_entries_.begin()); it != folder_entries_.end(); ++it)
-            if (&*it == selected) { title = it->Name; break; }
+            if (&*it == selected) { title = it->Name; is_folder_target = true; break; }
+        if (!is_folder_target && !folder_entries_.empty() && selected == &folder_entries_.front() && !folder_.empty()) {
+            title = folder_;
+            is_folder_target = true;
+        }
     }
+    if (!is_folder_target && selected) {
+        edit_selected_app(*selected);
+        return;
+    }
+    if (title.empty()) title = folder_;
     if (title.empty()) return;
     std::vector<std::pair<std::string, std::string>> icons{{"Default folder", ""}};
     std::set<std::string> seen;
     for (const auto &entry : app_list) {
+        const std::string &ref = entry.BaseIcon.empty() ? entry.Icon : entry.BaseIcon;
         lv_image_header_t info{};
-        if (seen.insert(entry.Icon).second && lv_image_decoder_get_info(entry.Icon.c_str(), &info) == LV_RESULT_OK)
-            icons.emplace_back(entry.Name, entry.Icon);
+        if (seen.insert(ref).second && lv_image_decoder_get_info(ref.c_str(), &info) == LV_RESULT_OK)
+            icons.emplace_back(entry.Name, ref);
     }
     std::error_code error;
     const std::string icon_dir = launcher_platform::path("share/images/folder-icons");
@@ -619,7 +642,38 @@ void Launch::edit_selected_folder()
             *folder = renamed;
             applications_reload();
             return {};
-        });
+        }, false, launcher_layout::load().icon(title));
+}
+
+void Launch::edit_selected_app(const app &target)
+{
+    if (launcher_layout::protected_app(target.Name)) return;
+    std::vector<std::pair<std::string, std::string>> icons{{"Default icon", ""}};
+    std::set<std::string> seen;
+    for (const auto &entry : app_list) {
+        const std::string &ref = entry.BaseIcon.empty() ? entry.Icon : entry.BaseIcon;
+        lv_image_header_t info{};
+        if (seen.insert(ref).second && lv_image_decoder_get_info(ref.c_str(), &info) == LV_RESULT_OK)
+            icons.emplace_back(entry.Name, ref);
+    }
+    std::error_code error;
+    const std::string icon_dir = launcher_platform::path("share/images/folder-icons");
+    for (std::filesystem::directory_iterator it(icon_dir, error), end; !error && it != end; it.increment(error)) {
+        if (it->path().extension() != ".png") continue;
+        const std::string ref = "A:/share/images/folder-icons/" + it->path().filename().string();
+        icons.emplace_back("Saved " + it->path().stem().string().substr(0, 8), ref);
+    }
+    const std::string name = target.Name;
+    folder_editor_ = std::make_shared<LauncherFolderEditor>(name, std::move(icons),
+        [this, name](int action, const std::string &value) -> std::string {
+            if (action != 1) return "Apps keep their name";
+            auto layout = launcher_layout::load();
+            layout.set_app_icon(name, value);
+            const auto message = folder_edit::save(layout);
+            if (!message.empty()) return message;
+            applications_reload();
+            return {};
+        }, true, launcher_layout::load().app_icon(name));
 }
 
 Launch::Launch() = default;
