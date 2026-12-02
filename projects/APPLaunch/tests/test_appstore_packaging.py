@@ -57,3 +57,6 @@ with tempfile.TemporaryDirectory() as temp_dir:
     assert (package_root / "usr/lib/systemd/system/applaunch-updater.service").is_file()
     assert (package_root / "usr/lib/systemd/system/applaunch-apt-update.service").is_file()
     assert (package_root / "usr/share/polkit-1/rules.d/60-applaunch-updater.rules").is_file()
+    udev_rule = package_root / "usr/lib/udev/rules.d/70-applaunch-usb-ethernet-power.rules"
+    assert 'ATTR{power/control}="auto"' in udev_rule.read_text()
+    assert 'ATTR{idProduct}=="9900"' in udev_rule.read_text()

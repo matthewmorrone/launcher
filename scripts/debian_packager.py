@@ -38,6 +38,7 @@ SERVICE_PATH = PurePosixPath("usr/lib/systemd/user")
 SYSTEM_SERVICE_PATH = PurePosixPath("usr/lib/systemd/system")
 POLKIT_RULES_PATH = PurePosixPath("usr/share/polkit-1/rules.d")
 LIBEXEC_PATH = PurePosixPath("usr/libexec")
+UDEV_RULES_PATH = PurePosixPath("usr/lib/udev/rules.d")
 LAUNCHER_UPDATE_ABI = "1"
 
 OPTIONAL_BINARIES = (
@@ -418,6 +419,16 @@ polkit.addRule(function(action, subject) {
 """
 
 
+def _usb_ethernet_power_rule_text() -> str:
+    return """# Let the internal USB Ethernet chip (SR9900A, behind the GL852G hub) runtime-suspend
+# when it is idle. Left on, it keeps the CM0 busy and costs about 90 mA with no cable
+# plugged in (measured by ZeroPower on the Cardputer Zero). The kernel wakes it again
+# on link or traffic. Applies when the device is plugged in or at boot.
+ACTION=="add|bind", SUBSYSTEM=="usb", ATTR{idVendor}=="0fe6", ATTR{idProduct}=="9900", \\
+    TEST=="power/control", ATTR{power/control}="auto", ATTR{power/autosuspend_delay_ms}="2000"
+"""
+
+
 def _updater_script_text() -> str:
     return r"""#!/bin/sh
 set -eu
@@ -773,6 +784,10 @@ def prepare_package_tree(
         _write_text(
             paths.package_root / Path(*LIBEXEC_PATH.parts) / "applaunch-updater",
             _updater_script_text(), mode=0o755,
+        )
+        _write_text(
+            paths.package_root / Path(*UDEV_RULES_PATH.parts) / "70-applaunch-usb-ethernet-power.rules",
+            _usb_ethernet_power_rule_text(),
         )
 
     print(f"Staged package tree: {paths.package_root}")
