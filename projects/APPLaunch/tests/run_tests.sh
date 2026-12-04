@@ -185,6 +185,11 @@ ${CXX:-g++} -std=c++17 -Wall -Wextra -Werror \
     -o "$build_dir/test_screensaver_model"
 "$build_dir/test_screensaver_model"
 ${CXX:-g++} -std=c++17 -Wall -Wextra -Werror \
+    "$test_root/test_standby_power.cpp" \
+    "$test_root/../main/ui/model/standby_power.cpp" \
+    -o "$build_dir/test_standby_power"
+"$build_dir/test_standby_power"
+${CXX:-g++} -std=c++17 -Wall -Wextra -Werror \
     -I"$test_root/../../../ext_components/cp0_lvgl/include" \
     "$test_root/test_lockscreen_state_model.cpp" \
     -o "$build_dir/test_lockscreen_state_model"

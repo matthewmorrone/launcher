@@ -21,6 +21,7 @@
 #include "model/motion_wake.hpp"
 #include "model/screensaver_model.hpp"
 #include "model/screensaver_runtime_contract.hpp"
+#include "model/standby_power.hpp"
 #include "ui_app_page.hpp"
 
 #include <algorithm>
@@ -91,6 +92,8 @@ bool s_manual_lock = false;
 /* Entered by holding ESC: only a key press wakes it, never motion, so picking
  * the device up or putting it down does not turn the screen back on. */
 bool s_esc_sleep = false;
+/* ESC sleep also cuts the 5 V rails and Wi-Fi while the screen is dark. */
+StandbyPower s_standby;
 std::future<bool> s_audio_prepare_future;
 LockscreenBackgroundCache s_background_cache;
 /* Raw backlight value captured when the panel is forced dark, or -1 while the
@@ -233,6 +236,8 @@ void suspend_screen_off_backlight() noexcept
 
 void release_screen_off_backlight() noexcept
 {
+    // The screen is lighting up: bring back Wi-Fi and the 5 V rails first.
+    s_standby.leave();
     if (s_screen_off_backlight_raw < 0) return;
     const int raw = s_screen_off_backlight_raw;
     /* Clear first so a throwing backend cannot latch the panel dark. */
@@ -554,6 +559,7 @@ void sleep_lockscreen()
     hide_hint();
     suspend_screen_off_backlight();
     play_lockscreen_sound("lock.mp3");
+    if (s_esc_sleep) s_standby.enter();
 }
 
 /* While the charger is connected the idle lock and screen-off are suspended:
@@ -630,6 +636,7 @@ void timer_cb(lv_timer_t *timer) noexcept
         // time has passed meanwhile. TAB locks: waking needs TAB then ENTER.
         enter_lockscreen(!sleep_hold);
         s_esc_sleep = sleep_hold && s_model.active();
+        if (s_esc_sleep) s_standby.enter();
         return;
     }
 
@@ -653,6 +660,8 @@ extern "C" void ui_screensaver_init(void)
     try {
     if (s_timer)
         return;
+    // A previous launcher may have died during ESC sleep with Wi-Fi off.
+    s_standby.recover();
     create_objects();
     s_model.set_foreground(true, lv_tick_get());
     s_timer = lv_timer_create(timer_cb, kIdleCheckMs, nullptr);

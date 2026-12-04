@@ -159,9 +159,11 @@ if 'CONFIG_APPLAUNCH_MAC_CROSS_CP0' in os.environ:
 
     REQUIREMENTS += ['cp0_lvgl']
     REQUIREMENTS += ['input', 'xkbcommon', 'udev', 'freetype']
-    # add libcamera — note: pkg-config name is 'libcamera', not 'camera'.
-    # Linker still wants -lcamera but we need explicit cflags for the headers.
-    REQUIREMENTS += ['camera', 'camera-base', 'jpeg']
+    # libcamera headers stay on the include path for the cp0 camera API, but
+    # the launcher itself calls nothing in libcamera, so it is not linked:
+    # a linked-but-unused libcamera.so.0.N broke the launcher whenever the
+    # device upgraded libcamera (0.7 -> 0.8 removed libcamera0.7).
+    REQUIREMENTS += ['jpeg']
     try:
         DEFINITIONS += subprocess.check_output(
             ['pkg-config', '--cflags', 'libcamera'], text=True).split()
