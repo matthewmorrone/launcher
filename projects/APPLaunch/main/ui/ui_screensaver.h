@@ -20,6 +20,10 @@ int ui_screensaver_filter_key(const struct key_item *item);
 /* Includes the exit animation, until the working screen is fully visible. */
 int ui_screensaver_is_active(void);
 void ui_screensaver_set_foreground(int foreground);
+/* Holding ESC for 3 s turns the screen off (sleep, no lock) while this is on.
+ * The launcher enables it on its home screen and disables it inside pages,
+ * where holding ESC returns home instead. */
+void ui_screensaver_set_esc_sleep_enabled(int enabled);
 
 #ifdef __cplusplus
 }

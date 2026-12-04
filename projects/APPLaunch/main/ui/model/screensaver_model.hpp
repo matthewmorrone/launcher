@@ -59,6 +59,13 @@ public:
     ScreensaverHoldDecision observe_hold_key(uint32_t key_code, bool released, uint32_t now);
     ScreensaverHoldDecision poll_hold(uint32_t now);
 
+    /* Holding ESC asks for sleep (screen off, no lock) only on the launcher
+     * home screen; inside a page the same gesture belongs to "return home". */
+    void set_esc_hold_enabled(bool enabled);
+    bool esc_hold_enabled() const { return esc_hold_enabled_; }
+    /* The key that started the pending hold (KEY_TAB or KEY_ESC), 0 if none. */
+    uint32_t hold_key() const { return hold_pending_ ? hold_key_ : 0; }
+
     bool active() const { return active_; }
     uint32_t hold_elapsed_ms(uint32_t now) const {
         if (!hold_pending_) return 0;
@@ -76,9 +83,11 @@ private:
 
     uint32_t last_activity_tick_ = 0;
     uint32_t hold_down_tick_ = 0;
+    uint32_t hold_key_ = 0;
     bool active_ = false;
     bool foreground_ = true;
     bool hold_pending_ = false;
     bool hold_fired_ = false;
     bool hold_hint_shown_ = false;
+    bool esc_hold_enabled_ = true;
 };

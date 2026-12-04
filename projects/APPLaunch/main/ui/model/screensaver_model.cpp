@@ -57,7 +57,8 @@ ScreensaverHoldDecision ScreensaverModel::observe_hold_key(uint32_t key_code, bo
                                                            uint32_t now)
 {
     ScreensaverHoldDecision decision;
-    if (key_code != KEY_TAB) {
+    const bool hold_key = key_code == KEY_TAB || (key_code == KEY_ESC && esc_hold_enabled_);
+    if (!hold_key || (hold_pending_ && key_code != hold_key_)) {
         /* A different key ends the gesture, but it still belongs to the page. */
         decision.hide_hint = hold_hint_shown_;
         clear_hold();
@@ -72,6 +73,7 @@ ScreensaverHoldDecision ScreensaverModel::observe_hold_key(uint32_t key_code, bo
      * original tick is what lets a genuinely held key reach the threshold. */
     if (hold_pending_) return decision;
     hold_down_tick_ = now;
+    hold_key_ = key_code;
     hold_pending_ = true;
     hold_fired_ = false;
     hold_hint_shown_ = false;
@@ -95,9 +97,16 @@ ScreensaverHoldDecision ScreensaverModel::poll_hold(uint32_t now)
     return decision;
 }
 
+void ScreensaverModel::set_esc_hold_enabled(bool enabled)
+{
+    esc_hold_enabled_ = enabled;
+    if (!enabled && hold_pending_ && hold_key_ == KEY_ESC) clear_hold();
+}
+
 void ScreensaverModel::clear_hold()
 {
     hold_down_tick_ = 0;
+    hold_key_ = 0;
     hold_pending_ = false;
     hold_fired_ = false;
     hold_hint_shown_ = false;

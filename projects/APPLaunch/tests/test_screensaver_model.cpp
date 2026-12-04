@@ -126,4 +126,35 @@ int main()
     hold.observe_hold_key(KEY_TAB, false, 20);
     hold.set_foreground(false, 30);
     assert(!hold.hold_pending() && !hold.active() && !hold.foreground());
+
+    // ESC is a hold key too (sleep) while enabled, and reports which key it was.
+    ScreensaverModel esc;
+    esc.reset(0);
+    assert(esc.esc_hold_enabled());
+    esc.observe_hold_key(KEY_ESC, false, 1000);
+    assert(esc.hold_pending() && esc.hold_key() == KEY_ESC);
+    assert(esc.poll_hold(1500).show_hint);
+    assert(esc.poll_hold(4000).fire);
+    esc.observe_hold_key(KEY_ESC, true, 4100);
+    assert(!esc.hold_pending() && esc.hold_key() == 0);
+    esc.observe_hold_key(KEY_TAB, false, 5000);
+    assert(esc.hold_key() == KEY_TAB);
+    // Switching keys mid-hold cancels instead of carrying the old start time.
+    esc.observe_hold_key(KEY_ESC, false, 5100);
+    assert(!esc.hold_pending());
+
+    // Disabled (inside a page, where holding ESC returns home): ESC is ignored,
+    // and disabling drops a pending ESC hold but keeps a TAB hold.
+    esc.observe_hold_key(KEY_ESC, false, 6000);
+    esc.set_esc_hold_enabled(false);
+    assert(!esc.hold_pending());
+    esc.observe_hold_key(KEY_ESC, false, 7000);
+    assert(!esc.hold_pending() && !esc.poll_hold(20000).fire);
+    esc.observe_hold_key(KEY_TAB, false, 8000);
+    esc.set_esc_hold_enabled(false);
+    assert(esc.hold_key() == KEY_TAB);
+    esc.set_esc_hold_enabled(true);
+    esc.observe_hold_key(KEY_TAB, true, 8100);
+    esc.observe_hold_key(KEY_ESC, false, 9000);
+    assert(esc.hold_key() == KEY_ESC && esc.poll_hold(12000).fire);
 }

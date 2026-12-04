@@ -35,6 +35,7 @@ constexpr uint32_t kHoldPollMs = 50;
 constexpr uint32_t kExitAnimationMs = 350;
 /* Shown once the idle TAB hold matures past the model's hint delay. */
 constexpr const char *kHoldHintText = "Keep holding TAB to lock (3s)";
+constexpr const char *kSleepHoldHintText = "Keep holding ESC to sleep (3s)";
 
 class LockscreenBackgroundCache
 {
@@ -87,6 +88,9 @@ LockscreenStateModel s_lock;
 MotionWakeDetector s_motion;
 bool s_exiting = false;
 bool s_manual_lock = false;
+/* Entered by holding ESC: only a key press wakes it, never motion, so picking
+ * the device up or putting it down does not turn the screen back on. */
+bool s_esc_sleep = false;
 std::future<bool> s_audio_prepare_future;
 LockscreenBackgroundCache s_background_cache;
 /* Raw backlight value captured when the panel is forced dark, or -1 while the
@@ -360,6 +364,7 @@ void overlay_delete_cb(lv_event_t *event) noexcept
         s_exiting = false;
         s_model.deactivate();
     s_manual_lock = false;
+        s_esc_sleep = false;
     s_model.note_activity(lv_tick_get());
         restore_lockscreen_audio();
         release_screen_off_backlight();
@@ -466,6 +471,7 @@ void stop_screensaver(bool was_active = false, bool animated = false)
     s_lock.reset(lv_tick_get());
     s_model.deactivate();
     s_manual_lock = false;
+    s_esc_sleep = false;
     s_model.note_activity(lv_tick_get());
     update_timer_period();
 
@@ -550,6 +556,29 @@ void sleep_lockscreen()
     play_lockscreen_sound("lock.mp3");
 }
 
+/* While the charger is connected the idle lock and screen-off are suspended:
+ * there is no battery to save, and a dark screen on a desk is just in the way.
+ * Manual lock (holding TAB) still works. The battery gauge is sampled at most
+ * every kChargingPollMs so the 500 ms idle timer does not hit it each tick. */
+constexpr uint32_t kChargingPollMs = 5000;
+
+bool charging_now(uint32_t now) noexcept
+{
+    static bool charging = false;
+    static bool sampled = false;
+    static uint32_t last_sample = 0;
+    if (sampled && static_cast<uint32_t>(now - last_sample) < kChargingPollMs) return charging;
+    try {
+        const cp0_battery_info_t info = cp0_battery_read();
+        charging = info.valid != 0 && (info.flags & 1) != 0;
+    } catch (...) {
+        charging = false;
+    }
+    sampled = true;
+    last_sample = now;
+    return charging;
+}
+
 bool lock_required(uint32_t now)
 {
     const int seconds = timeout_seconds("lock_time", "60");
@@ -571,6 +600,7 @@ void timer_cb(lv_timer_t *timer) noexcept
         if (read_motion_acceleration(acceleration)) moved = s_motion.sample(acceleration);
         else s_motion.reset();
     } else s_motion.reset();
+    if (s_esc_sleep) moved = false;
     if (s_model.active()) {
         if (lock_required(now)) suspend_lockscreen_audio();
         // A lock already earned by inactivity or requested manually stays locked.
@@ -589,15 +619,26 @@ void timer_cb(lv_timer_t *timer) noexcept
         return;
     }
     if (moved) s_model.note_activity(now);
+    const bool sleep_hold = s_model.hold_key() == KEY_ESC;
     const ScreensaverHoldDecision hold = s_model.poll_hold(now);
     if (s_model.hold_hint_visible())
-        launcher_toast().show_hold(kHoldHintText, s_model.hold_elapsed_ms(now),
+        launcher_toast().show_hold(sleep_hold ? kSleepHoldHintText : kHoldHintText,
+                                   s_model.hold_elapsed_ms(now),
                                    ScreensaverModel::screen_off_hold_ms());
     if (hold.fire) {
-        enter_lockscreen(true);
+        // ESC sleeps: screen off, and any key wakes it unless the idle lock
+        // time has passed meanwhile. TAB locks: waking needs TAB then ENTER.
+        enter_lockscreen(!sleep_hold);
+        s_esc_sleep = sleep_hold && s_model.active();
         return;
     }
 
+    if (charging_now(now)) {
+        // Keep the idle clock fresh so unplugging starts a full interval
+        // instead of locking at once.
+        s_model.note_activity(now);
+        return;
+    }
     if (s_model.should_activate(now, static_cast<uint32_t>(seconds) * 1000u, true) || lock_required(now))
         enter_lockscreen();
     } catch (...) {
@@ -712,5 +753,15 @@ extern "C" void ui_screensaver_set_foreground(int foreground)
     } catch (...) {
         stop_screensaver();
         s_model.set_foreground(false, 0);
+    }
+}
+
+extern "C" void ui_screensaver_set_esc_sleep_enabled(int enabled)
+{
+    try {
+        const bool was_pending = s_model.hold_key() == KEY_ESC && s_model.hold_hint_visible();
+        s_model.set_esc_hold_enabled(enabled != 0);
+        if (was_pending && s_model.hold_key() != KEY_ESC) launcher_toast().hide();
+    } catch (...) {
     }
 }

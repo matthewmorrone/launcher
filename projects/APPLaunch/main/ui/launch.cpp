@@ -127,6 +127,7 @@ void Launch::lv_go_back_home(void *arg) noexcept
     if (!self || !self->page_lifecycle_.complete_home()) return;
     try {
         esc_hold_hint_controller().set_return_home_enabled(false);
+        ui_screensaver_set_esc_sleep_enabled(1);
         SLOGI("[HOME] lv_go_back_home executing (page=%p)", self->app_Page.get());
         lv_timer_enable(true);
         if (auto page = self->launch_page_.lock()) page->show_home_screen();
@@ -155,6 +156,7 @@ bool Launch::begin_page_launch()
 {
     if (!page_lifecycle_.begin_app()) return false;
     esc_hold_hint_controller().set_return_home_enabled(true);
+    ui_screensaver_set_esc_sleep_enabled(0);
     esc_ui_watchdog_.arm();
     return true;
 }
@@ -170,6 +172,7 @@ void Launch::abort_page_launch() noexcept
 
     try {
         esc_hold_hint_controller().set_return_home_enabled(false);
+        ui_screensaver_set_esc_sleep_enabled(1);
         if (auto page = launch_page_.lock()) page->show_home_screen();
         app_Page.reset();
     } catch (...) {
