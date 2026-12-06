@@ -6,6 +6,7 @@
 
 #include "ui_app_page.hpp"
 #include <cstdio>
+#include <cstring>
 #include <ctime>
 #include <sys/stat.h>
 #include "cp0_callback_contract.hpp"
@@ -611,7 +612,7 @@ bool AppTopBarBatteryComponent::resources_ready() const
 }
 
 AppTopBarNetworkComponent::AppTopBarNetworkComponent()
-    : AppTopBarComponent("cp0.network", 52, 15)
+    : AppTopBarComponent("cp0.network", 22, 15)
 {
 }
 
@@ -714,8 +715,8 @@ void AppTopBarNetworkComponent::refresh()
     else lv_obj_add_flag(ethernet_image_, LV_OBJ_FLAG_HIDDEN);
     if (status.connected) lv_obj_remove_flag(wifi_panel_, LV_OBJ_FLAG_HIDDEN);
     else lv_obj_add_flag(wifi_panel_, LV_OBJ_FLAG_HIDDEN);
-    set_width(status.ethernet && status.connected ? 78 :
-              (status.ethernet ? 28 : recommended_width()));
+    // Size to the visible children so no dead space trails the Wi-Fi bars.
+    set_width(LV_SIZE_CONTENT);
     set_visible(status.connected || status.ethernet);
 }
 
@@ -735,8 +736,137 @@ bool AppTopBarNetworkComponent::resources_ready() const
     return cp0::status::resources_ready(resources, 7);
 }
 
+namespace {
+
+struct SystemLoadSample {
+    double load1 = 0.0;
+    int mem_percent = 0;
+    long swap_mb = 0;
+};
+
+bool read_system_load(SystemLoadSample &out)
+{
+    FILE *file = std::fopen("/proc/loadavg", "r");
+    if (!file) return false;
+    const bool load_ok = std::fscanf(file, "%lf", &out.load1) == 1;
+    std::fclose(file);
+    if (!load_ok) return false;
+
+    file = std::fopen("/proc/meminfo", "r");
+    if (!file) return false;
+    long total = -1, available = -1, swap_total = -1, swap_free = -1;
+    char line[96];
+    while (std::fgets(line, sizeof(line), file)) {
+        long value = 0;
+        if (std::sscanf(line, "MemTotal: %ld", &value) == 1) total = value;
+        else if (std::sscanf(line, "MemAvailable: %ld", &value) == 1) available = value;
+        else if (std::sscanf(line, "SwapTotal: %ld", &value) == 1) swap_total = value;
+        else if (std::sscanf(line, "SwapFree: %ld", &value) == 1) {
+            swap_free = value;
+            break; // SwapFree follows the other three fields.
+        }
+    }
+    std::fclose(file);
+    if (total <= 0 || available < 0) return false;
+    out.mem_percent = static_cast<int>((total - available) * 100 / total);
+    out.swap_mb = (swap_total > 0 && swap_free >= 0) ? (swap_total - swap_free) / 1024 : 0;
+    return true;
+}
+
+constexpr uint32_t kLoadNormal = 0xBBBBBB;
+constexpr uint32_t kLoadWarn = 0xFFCC33;
+constexpr uint32_t kLoadHot = 0xFF5050;
+
+uint32_t level_color(double value, double warn, double hot)
+{
+    return value >= hot ? kLoadHot : (value >= warn ? kLoadWarn : kLoadNormal);
+}
+
+void set_label_if_changed(lv_obj_t *label, const char *text, uint32_t color)
+{
+    if (std::strcmp(lv_label_get_text(label), text) != 0) lv_label_set_text(label, text);
+    lv_obj_set_style_text_color(label, lv_color_hex(color), 0);
+}
+
+} // namespace
+
+AppTopBarLoadComponent::AppTopBarLoadComponent()
+    : AppTopBarComponent("cp0.load", 60)
+{
+}
+
+AppTopBarLoadComponent::~AppTopBarLoadComponent()
+{
+    unmount();
+}
+
+void AppTopBarLoadComponent::on_create(lv_obj_t *obj)
+{
+    lv_obj_set_flex_flow(obj, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(obj, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER,
+                          LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(obj, 3, 0);
+    lv_obj_t **labels[] = {&load_label_, &mem_label_, &swap_label_};
+    for (lv_obj_t **label : labels) {
+        *label = lv_label_create(obj);
+        if (!*label) return;
+        lv_obj_add_event_cb(*label, child_delete_cb, LV_EVENT_DELETE, this);
+        lv_obj_set_style_text_font(*label, &lv_font_montserrat_12, 0);
+        lv_obj_set_style_text_color(*label, lv_color_hex(kLoadNormal), 0);
+        lv_label_set_text(*label, "");
+    }
+    set_width(LV_SIZE_CONTENT);
+    set_visible(false);
+}
+
+void AppTopBarLoadComponent::child_delete_cb(lv_event_t *event)
+{
+    auto *self = static_cast<AppTopBarLoadComponent *>(lv_event_get_user_data(event));
+    auto *deleted = static_cast<lv_obj_t *>(lv_event_get_target(event));
+    if (!self) return;
+    cp0::clear_if_deleted(self->load_label_, deleted);
+    cp0::clear_if_deleted(self->mem_label_, deleted);
+    cp0::clear_if_deleted(self->swap_label_, deleted);
+}
+
+void AppTopBarLoadComponent::refresh()
+{
+    if (!obj() || !load_label_ || !mem_label_ || !swap_label_) return;
+    SystemLoadSample sample;
+    if (!read_system_load(sample)) {
+        set_visible(false);
+        return;
+    }
+    char text[16];
+    std::snprintf(text, sizeof(text), "L%.1f", sample.load1);
+    set_label_if_changed(load_label_, text, level_color(sample.load1, 2.0, 4.0));
+    std::snprintf(text, sizeof(text), "M%d%%", sample.mem_percent);
+    set_label_if_changed(mem_label_, text, level_color(sample.mem_percent, 75, 90));
+    if (sample.swap_mb >= 1000)
+        std::snprintf(text, sizeof(text), "S%.1fG", sample.swap_mb / 1024.0);
+    else
+        std::snprintf(text, sizeof(text), "S%ldM", sample.swap_mb);
+    set_label_if_changed(swap_label_, text,
+                         level_color(static_cast<double>(sample.swap_mb), 512, 1024));
+    set_visible(true);
+}
+
+void AppTopBarLoadComponent::on_object_deleted()
+{
+    load_label_ = nullptr;
+    mem_label_ = nullptr;
+    swap_label_ = nullptr;
+}
+
+bool AppTopBarLoadComponent::resources_ready() const
+{
+    const lv_obj_t *resources[] = {load_label_, mem_label_, swap_label_};
+    return cp0::status::resources_ready(resources, 3);
+}
+
 UIAppTopBar::UIAppTopBar()
     : title_(std::make_unique<AppTopBarTitleComponent>()),
+      load_(std::make_unique<AppTopBarLoadComponent>()),
       network_(std::make_unique<AppTopBarNetworkComponent>()),
       time_(std::make_unique<AppTopBarTimeComponent>()),
       battery_(std::make_unique<AppTopBarBatteryComponent>())
@@ -798,7 +928,7 @@ lv_obj_t *UIAppTopBar::create(lv_obj_t *parent)
                                                                     LV_OBJ_FLAG_SCROLLABLE));
     lv_obj_add_flag(custom_container_, LV_OBJ_FLAG_HIDDEN);
 
-    if (!network_->mount(container_) || !time_->mount(container_) ||
+    if (!load_->mount(container_) || !network_->mount(container_) || !time_->mount(container_) ||
         !battery_->mount(container_)) {
         lv_obj_delete(container_);
         return nullptr;
@@ -839,6 +969,7 @@ void UIAppTopBar::detach_from_deleted_parent()
             [component] { component->detach_from_deleted_parent(); });
     };
     detach(title_.get());
+    detach(load_.get());
     detach(network_.get());
     detach(time_.get());
     detach(battery_.get());
@@ -874,6 +1005,7 @@ void UIAppTopBar::set_active(bool active)
         }
     };
     apply(title_.get());
+    apply(load_.get());
     apply(network_.get());
     apply(time_.get());
     apply(battery_.get());
@@ -885,7 +1017,7 @@ AppTopBarComponent *UIAppTopBar::add_component(
 {
     if (!component || component->id().empty() || !custom_container_) return nullptr;
     const std::string id = component->id();
-    if (id == title_->id() || id == network_->id() ||
+    if (id == title_->id() || id == load_->id() || id == network_->id() ||
         id == time_->id() || id == battery_->id()) return nullptr;
     remove_component(id);
     if (!component->mount(custom_container_)) return nullptr;
@@ -916,6 +1048,7 @@ bool UIAppTopBar::remove_component(const std::string &id)
 AppTopBarComponent *UIAppTopBar::component(const std::string &id) const
 {
     if (id == title_->id()) return title_.get();
+    if (id == load_->id()) return load_.get();
     if (id == network_->id()) return network_.get();
     if (id == time_->id()) return time_.get();
     if (id == battery_->id()) return battery_.get();
@@ -939,6 +1072,12 @@ void UIAppTopBar::update_network()
 {
     if (!container_) return;
     network_->refresh();
+}
+
+void UIAppTopBar::update_load()
+{
+    if (!container_) return;
+    load_->refresh();
 }
 
 void UIAppTopBar::update_battery(const cp0_battery_info_t &battery)
@@ -1033,7 +1172,11 @@ void AppTopBarRegion::set_page_title(const std::string &title)
 }
 
 void AppTopBarRegion::update_time() { top_bar_.update_time(); }
-void AppTopBarRegion::update_status() { top_bar_.update_network(); }
+void AppTopBarRegion::update_status()
+{
+    top_bar_.update_network();
+    top_bar_.update_load();
+}
 void AppTopBarRegion::update_battery(const cp0_battery_info_t &battery)
 {
     top_bar_.update_battery(battery);

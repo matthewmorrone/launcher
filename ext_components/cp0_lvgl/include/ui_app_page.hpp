@@ -345,6 +345,30 @@ private:
 };
 
 /**
+ * @brief Built-in top-bar component showing system load: the 1-minute load
+ * average, RAM in use and swap in use. Reads /proc/loadavg and /proc/meminfo
+ * on the existing status timer and turns yellow/red as pressure rises.
+ */
+class AppTopBarLoadComponent final : public AppTopBarComponent
+{
+public:
+    AppTopBarLoadComponent();
+    ~AppTopBarLoadComponent() override;
+    void refresh() override;
+
+protected:
+    void on_create(lv_obj_t *obj) override;
+    void on_object_deleted() override;
+    bool resources_ready() const override;
+
+private:
+    static void child_delete_cb(lv_event_t *event);
+    lv_obj_t *load_label_ = nullptr;
+    lv_obj_t *mem_label_ = nullptr;
+    lv_obj_t *swap_label_ = nullptr;
+};
+
+/**
  * @brief Owns and manages the top-bar container and its components.
  *
  * Pages normally access this functionality through AppPageRoot rather than
@@ -361,6 +385,7 @@ public:
     void set_title(const std::string &title);
     void update_time();
     void update_network();
+    void update_load();
     void update_battery(const cp0_battery_info_t &battery);
     void set_visible(bool visible);
     bool visible() const;
@@ -385,6 +410,7 @@ private:
     lv_obj_t *container_ = nullptr;
     lv_obj_t *custom_container_ = nullptr;
     std::unique_ptr<AppTopBarTitleComponent> title_;
+    std::unique_ptr<AppTopBarLoadComponent> load_;
     std::unique_ptr<AppTopBarNetworkComponent> network_;
     std::unique_ptr<AppTopBarTimeComponent> time_;
     std::unique_ptr<AppTopBarBatteryComponent> battery_;
