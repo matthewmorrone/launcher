@@ -400,6 +400,14 @@ public:
     AppTopBarComponent *component(const std::string &id) const;
     lv_obj_t *container() const { return container_; }
 
+    /**
+     * @brief Right edge (exclusive, screen x) of the title area in the top bar
+     * shown on @p screen, i.e. where the status icons begin. Overlays that
+     * replace the title (the lock-screen hint) use it to stay clear of the
+     * icons. Returns -1 when the screen has no visible top bar.
+     */
+    static int32_t title_area_right(lv_obj_t *screen);
+
 private:
     friend class AppTopBarRegion;
 

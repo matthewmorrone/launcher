@@ -1117,6 +1117,28 @@ AppTopBarComponent *UIAppTopBar::component(const std::string &id) const
     return found == components_.end() ? nullptr : found->second.get();
 }
 
+int32_t UIAppTopBar::title_area_right(lv_obj_t *screen)
+{
+    if (!screen) return -1;
+    const uint32_t children = lv_obj_get_child_count(screen);
+    for (uint32_t child_index = 0; child_index < children; ++child_index) {
+        lv_obj_t *child = lv_obj_get_child(screen, static_cast<int32_t>(child_index));
+        const uint32_t events = lv_obj_get_event_count(child);
+        for (uint32_t event_index = 0; event_index < events; ++event_index) {
+            lv_event_dsc_t *dsc = lv_obj_get_event_dsc(child, event_index);
+            if (!dsc || lv_event_dsc_get_cb(dsc) != container_delete_cb) continue;
+            auto *self = static_cast<UIAppTopBar *>(lv_event_dsc_get_user_data(dsc));
+            if (!self || self->container_ != child || !self->visible() ||
+                !self->title_->obj()) return -1;
+            lv_obj_update_layout(child);
+            lv_area_t area;
+            lv_obj_get_coords(self->title_->obj(), &area);
+            return area.x2 + 1;
+        }
+    }
+    return -1;
+}
+
 void UIAppTopBar::set_title(const std::string &title)
 {
     if (!container_) return;

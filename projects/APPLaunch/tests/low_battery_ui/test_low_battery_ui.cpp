@@ -284,7 +284,7 @@ static void test_screensaver_panel()
     assert(s_panel.y == top && s_panel.height == height - top);
     assert(lv_obj_get_style_bg_image_src(s_overlay, LV_PART_MAIN) == s_background_cache.image());
     assert(s_hint && !lv_obj_has_flag(s_hint, LV_OBJ_FLAG_HIDDEN));
-    assert(std::strcmp(lv_label_get_text(s_hint), "Press TAB to unlock") == 0);
+    assert(std::strcmp(lv_label_get_text(s_hint), "TAB to unlock") == 0);
     lv_obj_update_layout(s_overlay);
     assert(lv_obj_get_y(s_hint) == 0);
     assert(lv_obj_get_height(s_hint) == top);
@@ -311,7 +311,7 @@ static void test_screensaver_panel()
     // (3) switches the hint to the confirmation step.
     key(KEY_TAB, KBD_KEY_PRESSED, true);
     assert(s_lock.state() == LockscreenState::Armed);
-    assert(std::strcmp(lv_label_get_text(s_hint), "Press ENTER to unlock") == 0);
+    assert(std::strcmp(lv_label_get_text(s_hint), "ENTER to unlock") == 0);
     lv_text_get_size(&text_size, lv_label_get_text(s_hint), &lv_font_montserrat_14,
                      0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
     assert(lv_obj_get_width(s_hint) == text_size.x + 5);
@@ -321,7 +321,7 @@ static void test_screensaver_panel()
     // A key that is not the confirmation steps back to (2).
     key(KEY_TAB, KBD_KEY_PRESSED, true);
     assert(s_lock.state() == LockscreenState::PendingUnlock);
-    assert(std::strcmp(lv_label_get_text(s_hint), "Press TAB to unlock") == 0);
+    assert(std::strcmp(lv_label_get_text(s_hint), "TAB to unlock") == 0);
     assert_sound("blocked.mp3");
     key(KEY_TAB, KBD_KEY_RELEASED, true);
 

@@ -169,6 +169,9 @@ void show_hint(const char *text)
      * block after the short TAB/ENTER instruction. */
     lv_obj_set_size(s_hint, LV_SIZE_CONTENT, AppPageRoot::kTopBarHeightPx);
     lv_obj_update_layout(s_hint);
+    /* Never cover the status icons: clip the mask at the title area's edge. */
+    const int32_t limit = UIAppTopBar::title_area_right(lv_screen_active());
+    if (limit > 0 && lv_obj_get_width(s_hint) > limit) lv_obj_set_width(s_hint, limit);
     lv_obj_set_pos(s_hint, 0, 0);
     lv_obj_move_foreground(s_hint);
     lv_obj_clear_flag(s_hint, LV_OBJ_FLAG_HIDDEN);
@@ -452,9 +455,10 @@ void create_objects()
             lv_obj_set_style_bg_color(s_hint, lv_color_black(), 0);
             lv_obj_set_style_bg_opa(s_hint, LV_OPA_COVER, 0);
             lv_obj_set_style_pad_left(s_hint, 5, 0);
-            lv_obj_set_style_pad_top(s_hint, 2, 0);
+            lv_obj_set_style_pad_top(s_hint, 3, 0);
             lv_obj_set_style_text_color(s_hint, lv_color_hex(0xCCAA00), 0);
-            lv_obj_set_style_text_font(s_hint, &lv_font_montserrat_14, 0);
+            /* 12 pt so the hint fits beside the load/network/clock icons. */
+            lv_obj_set_style_text_font(s_hint, &lv_font_montserrat_12, 0);
             lv_obj_add_flag(s_hint, LV_OBJ_FLAG_HIDDEN);
         }
     }
@@ -548,8 +552,8 @@ void show_lockscreen_panel()
     lv_obj_clear_flag(s_overlay, LV_OBJ_FLAG_HIDDEN);
     release_screen_off_backlight();
     show_hint(s_lock.state() == LockscreenState::Armed
-                  ? "Press ENTER to unlock"
-                  : "Press TAB to unlock");
+                  ? "ENTER to unlock"
+                  : "TAB to unlock");
 }
 
 /* Back to (1) after the visible state timed out. */
