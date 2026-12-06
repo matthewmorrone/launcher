@@ -773,25 +773,30 @@ bool read_system_load(SystemLoadSample &out)
     return true;
 }
 
-constexpr uint32_t kLoadNormal = 0xBBBBBB;
+constexpr uint32_t kLoadPill = 0x2A2A2A;
+constexpr uint32_t kLoadTrack = 0x4D4D4D;
+constexpr uint32_t kLoadText = 0xFFFFFF;
+constexpr uint32_t kLoadOk = 0x33CC33;
 constexpr uint32_t kLoadWarn = 0xFFCC33;
 constexpr uint32_t kLoadHot = 0xFF5050;
 
-uint32_t level_color(double value, double warn, double hot)
+enum class LoadLevel { Ok, Warn, Hot };
+
+LoadLevel load_level(double value, double warn, double hot)
 {
-    return value >= hot ? kLoadHot : (value >= warn ? kLoadWarn : kLoadNormal);
+    return value >= hot ? LoadLevel::Hot : (value >= warn ? LoadLevel::Warn : LoadLevel::Ok);
 }
 
-void set_label_if_changed(lv_obj_t *label, const char *text, uint32_t color)
+int meter_percent(double value, double full)
 {
-    if (std::strcmp(lv_label_get_text(label), text) != 0) lv_label_set_text(label, text);
-    lv_obj_set_style_text_color(label, lv_color_hex(color), 0);
+    const int percent = static_cast<int>(value * 100.0 / full);
+    return percent < 4 ? 4 : (percent > 100 ? 100 : percent);
 }
 
 } // namespace
 
 AppTopBarLoadComponent::AppTopBarLoadComponent()
-    : AppTopBarComponent("cp0.load", 60)
+    : AppTopBarComponent("cp0.load", 80)
 {
 }
 
@@ -800,20 +805,49 @@ AppTopBarLoadComponent::~AppTopBarLoadComponent()
     unmount();
 }
 
+// A dark pill, sized like the clock and battery badges, holding three cells:
+// load average, RAM in use, swap in use. Each cell is a number with a 2 px
+// meter underneath that fills and turns green -> yellow -> red with pressure.
 void AppTopBarLoadComponent::on_create(lv_obj_t *obj)
 {
+    lv_obj_set_style_bg_color(obj, lv_color_hex(kLoadPill), 0);
+    lv_obj_set_style_bg_opa(obj, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(obj, 3, 0);
+    lv_obj_set_style_pad_hor(obj, 4, 0);
+    lv_obj_set_style_pad_ver(obj, 0, 0);
     lv_obj_set_flex_flow(obj, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(obj, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER,
                           LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_column(obj, 3, 0);
-    lv_obj_t **labels[] = {&load_label_, &mem_label_, &swap_label_};
-    for (lv_obj_t **label : labels) {
-        *label = lv_label_create(obj);
-        if (!*label) return;
-        lv_obj_add_event_cb(*label, child_delete_cb, LV_EVENT_DELETE, this);
-        lv_obj_set_style_text_font(*label, &lv_font_montserrat_12, 0);
-        lv_obj_set_style_text_color(*label, lv_color_hex(kLoadNormal), 0);
-        lv_label_set_text(*label, "");
+    lv_obj_set_style_pad_column(obj, 6, 0);
+    for (int index = 0; index < kCells; ++index) {
+        cells_[index] = lv_obj_create(obj);
+        if (!cells_[index]) return;
+        lv_obj_add_event_cb(cells_[index], child_delete_cb, LV_EVENT_DELETE, this);
+        lv_obj_remove_style_all(cells_[index]);
+        lv_obj_set_size(cells_[index], LV_SIZE_CONTENT, height());
+        lv_obj_clear_flag(cells_[index], LV_OBJ_FLAG_SCROLLABLE);
+
+        values_[index] = lv_label_create(cells_[index]);
+        if (!values_[index]) return;
+        lv_obj_add_event_cb(values_[index], child_delete_cb, LV_EVENT_DELETE, this);
+        lv_obj_set_style_text_font(values_[index], &lv_font_montserrat_12, 0);
+        lv_obj_set_style_text_color(values_[index], lv_color_hex(kLoadText), 0);
+        lv_obj_align(values_[index], LV_ALIGN_TOP_MID, 0, -2);
+        lv_label_set_text(values_[index], "");
+
+        meters_[index] = lv_bar_create(cells_[index]);
+        if (!meters_[index]) return;
+        lv_obj_add_event_cb(meters_[index], child_delete_cb, LV_EVENT_DELETE, this);
+        lv_obj_set_size(meters_[index], lv_pct(100), 2);
+        lv_obj_align(meters_[index], LV_ALIGN_BOTTOM_MID, 0, -1);
+        lv_bar_set_range(meters_[index], 0, 100);
+        lv_obj_set_style_radius(meters_[index], 1, LV_PART_MAIN);
+        lv_obj_set_style_radius(meters_[index], 1, LV_PART_INDICATOR);
+        lv_obj_set_style_bg_color(meters_[index], lv_color_hex(kLoadTrack), LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(meters_[index], LV_OPA_COVER, LV_PART_MAIN);
+        lv_obj_set_style_bg_color(meters_[index], lv_color_hex(kLoadOk), LV_PART_INDICATOR);
+        lv_obj_set_style_bg_opa(meters_[index], LV_OPA_COVER, LV_PART_INDICATOR);
+        lv_obj_set_style_anim_duration(meters_[index], 0, 0);
     }
     set_width(LV_SIZE_CONTENT);
     set_visible(false);
@@ -824,44 +858,71 @@ void AppTopBarLoadComponent::child_delete_cb(lv_event_t *event)
     auto *self = static_cast<AppTopBarLoadComponent *>(lv_event_get_user_data(event));
     auto *deleted = static_cast<lv_obj_t *>(lv_event_get_target(event));
     if (!self) return;
-    cp0::clear_if_deleted(self->load_label_, deleted);
-    cp0::clear_if_deleted(self->mem_label_, deleted);
-    cp0::clear_if_deleted(self->swap_label_, deleted);
+    for (int index = 0; index < kCells; ++index) {
+        cp0::clear_if_deleted(self->cells_[index], deleted);
+        cp0::clear_if_deleted(self->values_[index], deleted);
+        cp0::clear_if_deleted(self->meters_[index], deleted);
+    }
+}
+
+void AppTopBarLoadComponent::set_cell(int index, const char *text, int percent, int level)
+{
+    static constexpr uint32_t METER[] = {kLoadOk, kLoadWarn, kLoadHot};
+    static constexpr uint32_t TEXT[] = {kLoadText, kLoadWarn, kLoadHot};
+    if (std::strcmp(lv_label_get_text(values_[index]), text) != 0)
+        lv_label_set_text(values_[index], text);
+    if (lv_bar_get_value(meters_[index]) != percent)
+        lv_bar_set_value(meters_[index], percent, LV_ANIM_OFF);
+    if (level != levels_[index]) {
+        levels_[index] = level;
+        lv_obj_set_style_text_color(values_[index], lv_color_hex(TEXT[level]), 0);
+        lv_obj_set_style_bg_color(meters_[index], lv_color_hex(METER[level]),
+                                  LV_PART_INDICATOR);
+    }
 }
 
 void AppTopBarLoadComponent::refresh()
 {
-    if (!obj() || !load_label_ || !mem_label_ || !swap_label_) return;
+    if (!obj() || !resources_ready()) return;
     SystemLoadSample sample;
     if (!read_system_load(sample)) {
         set_visible(false);
         return;
     }
     char text[16];
-    std::snprintf(text, sizeof(text), "L%.1f", sample.load1);
-    set_label_if_changed(load_label_, text, level_color(sample.load1, 2.0, 4.0));
-    std::snprintf(text, sizeof(text), "M%d%%", sample.mem_percent);
-    set_label_if_changed(mem_label_, text, level_color(sample.mem_percent, 75, 90));
+    // Load: the Zero has 4 cores, so 4.0 fills the meter.
+    std::snprintf(text, sizeof(text), "%.1f", sample.load1);
+    set_cell(0, text, meter_percent(sample.load1, 4.0),
+             static_cast<int>(load_level(sample.load1, 2.0, 4.0)));
+    std::snprintf(text, sizeof(text), "%d%%", sample.mem_percent);
+    set_cell(1, text, meter_percent(sample.mem_percent, 100.0),
+             static_cast<int>(load_level(sample.mem_percent, 75, 90)));
     if (sample.swap_mb >= 1000)
-        std::snprintf(text, sizeof(text), "S%.1fG", sample.swap_mb / 1024.0);
+        std::snprintf(text, sizeof(text), "%.1fG", sample.swap_mb / 1024.0);
     else
-        std::snprintf(text, sizeof(text), "S%ldM", sample.swap_mb);
-    set_label_if_changed(swap_label_, text,
-                         level_color(static_cast<double>(sample.swap_mb), 512, 1024));
+        std::snprintf(text, sizeof(text), "%ldM", sample.swap_mb);
+    const double swap = static_cast<double>(sample.swap_mb);
+    set_cell(2, text, meter_percent(swap, 1024.0),
+             static_cast<int>(load_level(swap, 512, 1024)));
     set_visible(true);
 }
 
 void AppTopBarLoadComponent::on_object_deleted()
 {
-    load_label_ = nullptr;
-    mem_label_ = nullptr;
-    swap_label_ = nullptr;
+    for (int index = 0; index < kCells; ++index) {
+        cells_[index] = nullptr;
+        values_[index] = nullptr;
+        meters_[index] = nullptr;
+        levels_[index] = 0;
+    }
 }
 
 bool AppTopBarLoadComponent::resources_ready() const
 {
-    const lv_obj_t *resources[] = {load_label_, mem_label_, swap_label_};
-    return cp0::status::resources_ready(resources, 3);
+    const lv_obj_t *resources[] = {cells_[0], cells_[1], cells_[2],
+                                   values_[0], values_[1], values_[2],
+                                   meters_[0], meters_[1], meters_[2]};
+    return cp0::status::resources_ready(resources, 9);
 }
 
 UIAppTopBar::UIAppTopBar()

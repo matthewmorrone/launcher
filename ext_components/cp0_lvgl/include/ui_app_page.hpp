@@ -346,8 +346,9 @@ private:
 
 /**
  * @brief Built-in top-bar component showing system load: the 1-minute load
- * average, RAM in use and swap in use. Reads /proc/loadavg and /proc/meminfo
- * on the existing status timer and turns yellow/red as pressure rises.
+ * average, RAM in use and swap in use, each with a small meter. Reads
+ * /proc/loadavg and /proc/meminfo on the existing status timer; meters and
+ * numbers turn yellow/red as pressure rises.
  */
 class AppTopBarLoadComponent final : public AppTopBarComponent
 {
@@ -363,9 +364,12 @@ protected:
 
 private:
     static void child_delete_cb(lv_event_t *event);
-    lv_obj_t *load_label_ = nullptr;
-    lv_obj_t *mem_label_ = nullptr;
-    lv_obj_t *swap_label_ = nullptr;
+    void set_cell(int index, const char *text, int percent, int level);
+    static constexpr int kCells = 3;
+    lv_obj_t *cells_[kCells] = {};
+    lv_obj_t *values_[kCells] = {};
+    lv_obj_t *meters_[kCells] = {};
+    int levels_[kCells] = {};
 };
 
 /**
