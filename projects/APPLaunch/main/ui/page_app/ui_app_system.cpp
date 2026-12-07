@@ -33,9 +33,9 @@ constexpr int kBarX = 110;
 constexpr int kBarWidth = 56;
 constexpr int kBarValueX = 172;     // value text beside a bar
 constexpr int kPlainValueX = 110;   // value text on rows without a bar
+constexpr int kOverviewRows = 3;    // first row index below the verdict lines
 
-const char *const kPageNames[] = {"Processor", "CPU cores, last 60 seconds", "Memory",
-                                  "Busiest programs", "Network & battery"};
+const char *const kPageNames[] = {"System status", "CPU", "Memory", "Programs & device"};
 
 uint32_t level_color(int level) { return level >= 2 ? kHot : (level == 1 ? kWarn : kOk); }
 
@@ -95,7 +95,7 @@ UISystemPage::UISystemPage() : AppPage()
     build();
     if (root_screen_ && background_) {
         lv_obj_add_event_cb(root_screen_, key_cb, LV_EVENT_ALL, this);
-        show_page(kCpu);
+        show_page(kOverview);
         timer_ = lv_timer_create(timer_cb, 1000, this);
     }
 }
@@ -141,12 +141,12 @@ UISystemPage::Row UISystemPage::make_row(lv_obj_t *panel, int index, const char 
         row.label = make_label(panel, label, kValueColor, &lv_font_montserrat_12);
         row.value = make_label(panel, "", kValueColor, &lv_font_montserrat_12);
         if (row.label) {
-            lv_obj_set_size(row.label, 190, 15);
+            lv_obj_set_size(row.label, 150, 15);
             lv_obj_set_pos(row.label, 14, y);
         }
         if (row.value) {
-            lv_obj_set_size(row.value, 100, 15);
-            lv_obj_set_pos(row.value, 214, y);
+            lv_obj_set_size(row.value, 148, 15);
+            lv_obj_set_pos(row.value, 168, y);
             lv_obj_set_style_text_align(row.value, LV_TEXT_ALIGN_RIGHT, 0);
         }
         return row;
@@ -211,67 +211,42 @@ void UISystemPage::build()
         if (!panels_[page]) return;
     }
 
-    auto fill = [this](int page, std::initializer_list<std::pair<const char *, RowKind>> rows) {
-        int index = 0;
+    auto fill = [this](int page, int first, std::initializer_list<std::pair<const char *, RowKind>> rows) {
+        int index = first;
         for (const auto &entry : rows)
             rows_[page][index] = make_row(panels_[page], index, entry.first, entry.second), ++index;
     };
-    fill(kCpu, {{"Processor use", RowKind::Bar},
-                {"Load, 1 min", RowKind::Plain},
-                {"Load, 5 min", RowKind::Plain},
-                {"Load, 15 min", RowKind::Plain},
-                {"Temperature", RowKind::Plain},
-                {"Clock speed", RowKind::Plain},
-                {"Power supply", RowKind::Plain},
-                {"Running for", RowKind::Plain}});
-    fill(kMemory, {{"RAM in use", RowKind::Bar},
-                   {"RAM available", RowKind::Plain},
-                   {"Swap in use", RowKind::Bar},
-                   {"SD card used", RowKind::Bar},
-                   {"Biggest RAM users", RowKind::Heading},
-                   {"", RowKind::Item}, {"", RowKind::Item}, {"", RowKind::Item}});
-    fill(kNetwork, {{"Wi-Fi network", RowKind::Plain},
-                    {"Signal strength", RowKind::Plain},
-                    {"IP address", RowKind::Plain},
-                    {"Battery charge", RowKind::Bar},
-                    {"Battery state", RowKind::Plain},
-                    {"Battery voltage", RowKind::Plain},
-                    {"Battery current", RowKind::Plain},
-                    {"Battery temp", RowKind::Plain}});
-    // Busiest programs: two columns, each a heading over five name/amount rows.
-    static const char *const column_title[] = {"Top by CPU use", "Top by RAM use"};
-    for (int column = 0; column < 2; ++column) {
-        const int x = column * 160;
-        lv_obj_t *heading = make_label(panels_[kProcesses], column_title[column], kTitleColor,
-                                       &lv_font_montserrat_12);
-        if (heading) lv_obj_set_pos(heading, x + 6, 1);
-        for (int i = 0; i < kProcRows; ++i) {
-            const int y = (i + 1) * kRowHeight + 1;
-            proc_[column].name[i] = make_label(panels_[kProcesses], "", kValueColor, &lv_font_montserrat_12);
-            proc_[column].value[i] = make_label(panels_[kProcesses], "", kValueColor, &lv_font_montserrat_12);
-            if (proc_[column].name[i]) {
-                lv_obj_set_size(proc_[column].name[i], 90, 15);
-                lv_obj_set_pos(proc_[column].name[i], x + 6, y);
-            }
-            if (proc_[column].value[i]) {
-                lv_obj_set_size(proc_[column].value[i], 58, 15);
-                lv_obj_set_pos(proc_[column].value[i], x + 96, y);
-                lv_obj_set_style_text_align(proc_[column].value[i], LV_TEXT_ALIGN_RIGHT, 0);
-            }
-        }
+    // Overview: a verdict line, the reason, then the numbers that matter.
+    verdict_ = make_label(panels_[kOverview], "", kOk, &lv_font_montserrat_14);
+    if (verdict_) {
+        lv_obj_set_size(verdict_, 308, 18);
+        lv_obj_set_pos(verdict_, 6, 2);
     }
-    lv_obj_t *note = make_label(panels_[kProcesses],
-                                "CPU use is a share of one core: 100 % = one core fully busy.",
-                                kLabelColor, &lv_font_montserrat_10);
-    if (note) {
-        lv_obj_set_size(note, 308, 12);
-        lv_obj_set_pos(note, 6, 7 * kRowHeight + 3);
+    culprit_ = make_label(panels_[kOverview], "", kValueColor, &lv_font_montserrat_12);
+    if (culprit_) {
+        lv_obj_set_size(culprit_, 308, 15);
+        lv_obj_set_pos(culprit_, 6, 21);
     }
+    fill(kOverview, kOverviewRows, {{"Processor use", RowKind::Bar},
+                                    {"RAM in use", RowKind::Bar},
+                                    {"Temperature", RowKind::Plain},
+                                    {"Battery", RowKind::Bar}});
+    fill(kMemory, 0, {{"RAM in use", RowKind::Bar},
+                      {"RAM available", RowKind::Plain},
+                      {"Swap in use", RowKind::Bar},
+                      {"Biggest RAM users", RowKind::Heading},
+                      {"", RowKind::Item}, {"", RowKind::Item}, {"", RowKind::Item}, {"", RowKind::Item}});
+    fill(kPrograms, 0, {{"", RowKind::Heading},
+                        {"", RowKind::Item}, {"", RowKind::Item}, {"", RowKind::Item}, {"", RowKind::Item},
+                        {"Temp & clock", RowKind::Plain},
+                        {"Wi-Fi", RowKind::Plain},
+                        {"SD card, uptime", RowKind::Plain}});
     build_graphs(snapshot_.cores);
 }
 
-// One cell per core in a two-column grid: "Core N   37 %" over a line graph of
-// the last kHistory seconds (0 to 100 %). Charts read the model's history array.
+// One graph per core in a two-column grid, labelled "Core N   37 %" (N from 1,
+// matching cpu0..cpu3) in its top-left corner over the line. Each shows the last
+// kHistory seconds, 0 to 100 %; the charts read the model's history array.
 void UISystemPage::build_graphs(int cores)
 {
     static_assert(system_monitor::kNoSample == LV_CHART_POINT_NONE, "history marker");
@@ -282,16 +257,11 @@ void UISystemPage::build_graphs(int cores)
     for (int core = 0; core < graph_cores_; ++core) {
         const int x = (core % 2) * 160 + 4;
         const int y = (core / 2) * cell_h + 1;
-        graph_label_[core] = make_label(panels_[kGraphs], "", kLabelColor, &lv_font_montserrat_12);
-        if (graph_label_[core]) {
-            lv_obj_set_size(graph_label_[core], 150, 14);
-            lv_obj_set_pos(graph_label_[core], x, y);
-        }
         lv_obj_t *chart = lv_chart_create(panels_[kGraphs]);
         chart_[core] = chart;
         if (!chart) continue;
-        lv_obj_set_size(chart, 152, cell_h - 18);
-        lv_obj_set_pos(chart, x, y + 15);
+        lv_obj_set_size(chart, 152, cell_h - 3);
+        lv_obj_set_pos(chart, x, y);
         lv_chart_set_type(chart, LV_CHART_TYPE_LINE);
         lv_chart_set_point_count(chart, system_monitor::kHistory);
         lv_chart_set_range(chart, LV_CHART_AXIS_PRIMARY_Y, 0, 100);
@@ -305,6 +275,9 @@ void UISystemPage::build_graphs(int cores)
         lv_obj_set_style_line_width(chart, 2, LV_PART_ITEMS);
         lv_obj_clear_flag(chart, static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_SCROLLABLE |
                                                              LV_OBJ_FLAG_CLICKABLE));
+        // The label sits inside the graph's top-left corner, drawn over the line.
+        graph_label_[core] = make_label(chart, "", 0xC9D1D9, &lv_font_montserrat_12);
+        if (graph_label_[core]) lv_obj_set_pos(graph_label_[core], 3, 1);
         series_[core] = lv_chart_add_series(chart, lv_color_hex(kOk), LV_CHART_AXIS_PRIMARY_Y);
         if (series_[core])
             lv_chart_set_ext_y_array(chart, series_[core], sampler_.core_history(core));
@@ -329,6 +302,11 @@ void UISystemPage::set_item(int page, int index, const std::string &name, const 
     set_text(row.value, value.c_str());
 }
 
+bool UISystemPage::wants_processes() const
+{
+    return page_ == kOverview || page_ == kMemory || page_ == kPrograms;
+}
+
 void UISystemPage::show_page(int page)
 {
     page_ = (page % kPages + kPages) % kPages;
@@ -342,50 +320,115 @@ void UISystemPage::show_page(int page)
     std::snprintf(text, sizeof(text), LV_SYMBOL_LEFT " page %d of %d " LV_SYMBOL_RIGHT, page_ + 1, kPages);
     set_text(pager_, text);
     tick_ = 0;
-    if (page_ == kProcesses || page_ == kMemory)
-        processes_ = sampler_.sample_processes(kProcRows);   // baseline; real rates next scan
+    if (wants_processes()) processes_ = sampler_.sample_processes(kProcRows);   // baseline; real rates next scan
+    if (page_ == kOverview || page_ == kPrograms) read_slow_sources();
     refresh();
 }
 
 void UISystemPage::refresh()
 {
     switch (page_) {
-    case kCpu: refresh_cpu(); break;
+    case kOverview: refresh_overview(); break;
     case kGraphs: refresh_graphs(); break;
     case kMemory: refresh_memory(); break;
-    case kProcesses: refresh_processes(); break;
-    default: refresh_network(); break;
+    default: refresh_programs(); break;
     }
 }
 
-void UISystemPage::refresh_cpu()
+// Battery and Wi-Fi are read every few seconds, not every tick.
+void UISystemPage::read_slow_sources()
+{
+    const cp0_battery_info_t battery = cp0_battery_read();
+    battery_.valid = battery.valid;
+    battery_.soc = battery.soc;
+    battery_.charging = (battery.flags & 1) != 0;
+    battery_.current_ma = battery.current_ma;
+
+    cp0_wifi_status_t wifi{};
+    if (cp0_wifi_status_read(&wifi) != 0) wifi = {};
+    char text[64];
+    if (!wifi.connected) std::snprintf(text, sizeof(text), "not connected");
+    else if (wifi.signal < 0) std::snprintf(text, sizeof(text), "%.22s, %d dBm", wifi.ssid, wifi.signal);
+    else std::snprintf(text, sizeof(text), "%.22s, signal %d %%", wifi.ssid, wifi.signal);
+    wifi_text_ = text;
+}
+
+// Answers "is something wrong, and what?": the worst of memory, processor, heat
+// and power picks the headline; the reason names the program responsible.
+void UISystemPage::refresh_overview()
 {
     const auto &s = snapshot_;
-    char text[64];
-    std::snprintf(text, sizeof(text), "%d %%", s.cpu_percent);
-    set_row(kCpu, 0, text, s.cpu_percent, level_for(s.cpu_percent, 70, 90));
-    std::snprintf(text, sizeof(text), "%.2f  (%d cores: %d.0 = fully busy)", s.load1, s.cores, s.cores);
-    set_row(kCpu, 1, text);
-    std::snprintf(text, sizeof(text), "%.2f", s.load5);
-    set_row(kCpu, 2, text);
-    std::snprintf(text, sizeof(text), "%.2f", s.load15);
-    set_row(kCpu, 3, text);
+    char text[96];
+    const int ram = percent_of(s.mem_used_mb, s.mem_total_mb);
+    const int swap_level = level_for(static_cast<double>(s.swap_used_mb), 512, 1024);
+    const int mem_level = std::max(level_for(ram, 75, 90), swap_level);
+    const double busy = s.cores > 0 ? s.load1 / s.cores : 0.0;
+    const int cpu_level = std::max(level_for(s.cpu_percent, 70, 90), level_for(busy, 0.5, 1.0));
+    const int heat_level = s.temp_c10 > -1000 ? level_for(s.temp_c10 / 10.0, 70, 80) : 0;
+    const int power_level = s.undervoltage == 1 ? 2 : 0;
+
+    const int worst = std::max(std::max(mem_level, cpu_level), std::max(heat_level, power_level));
+    int level = worst;
+    std::string headline = "Everything looks fine";
+    std::string detail = "Running for " + system_monitor::format_uptime(s.uptime_s);
+    if (worst > 0 && mem_level == worst) {
+        headline = swap_level > 0 ? "Swapping to the SD card"
+                                  : (mem_level == 2 ? "Low on memory" : "Memory is filling up");
+        detail = "RAM is nearly full";
+        if (!processes_.by_ram.empty()) {
+            const auto &top = processes_.by_ram[0];
+            std::snprintf(text, sizeof(text), "Biggest user: %.18s, %ld MB", top.name.c_str(), top.rss_mb);
+            detail = text;
+        }
+    } else if (worst > 0 && cpu_level == worst) {
+        headline = cpu_level == 2 ? "Very busy" : "Busy";
+        detail = "All processor cores are working";
+        if (!processes_.by_cpu.empty() && processes_.by_cpu[0].cpu_percent > 0) {
+            const auto &top = processes_.by_cpu[0];
+            std::snprintf(text, sizeof(text), "%.18s is using %d %% of one core", top.name.c_str(),
+                          top.cpu_percent);
+            detail = text;
+        }
+    } else if (worst > 0 && heat_level == worst) {
+        headline = heat_level == 2 ? "Running hot" : "Getting warm";
+        std::snprintf(text, sizeof(text), "Processor temperature is %d.%d \xC2\xB0""C", s.temp_c10 / 10,
+                      s.temp_c10 % 10);
+        detail = text;
+    } else if (worst > 0) {
+        headline = "Low power supply";
+        detail = "Under-voltage detected: check the charger or battery";
+    }
+    if (verdict_) lv_obj_set_style_text_color(verdict_, lv_color_hex(level_color(level)), 0);
+    set_text(verdict_, headline.c_str());
+    set_text(culprit_, detail.c_str());
+
+    std::snprintf(text, sizeof(text), "%d %%  (load %.2f)", s.cpu_percent, s.load1);
+    set_row(kOverview, kOverviewRows, text, s.cpu_percent, cpu_level);
+    std::snprintf(text, sizeof(text), "%ld of %ld MB (%d %%)", s.mem_used_mb, s.mem_total_mb, ram);
+    set_row(kOverview, kOverviewRows + 1, text, ram, mem_level);
     if (s.temp_c10 > -1000) std::snprintf(text, sizeof(text), "%d.%d \xC2\xB0""C", s.temp_c10 / 10, s.temp_c10 % 10);
     else std::snprintf(text, sizeof(text), "not available");
-    set_row(kCpu, 4, text);
-    if (s.freq_mhz > 0) std::snprintf(text, sizeof(text), "%d MHz  (maximum %d MHz)", s.freq_mhz, s.max_freq_mhz);
-    else std::snprintf(text, sizeof(text), "not available");
-    set_row(kCpu, 5, text);
-    set_row(kCpu, 6, s.undervoltage == 1 ? "Under-voltage detected"
-                  : (s.undervoltage == 0 ? "OK, no under-voltage" : "not available"));
-    set_row(kCpu, 7, system_monitor::format_uptime(s.uptime_s));
+    set_row(kOverview, kOverviewRows + 2, text);
+    if (battery_.valid) {
+        std::snprintf(text, sizeof(text), "%d %%, %s", battery_.soc,
+                      battery_.charging ? "charging" : "on battery");
+        set_row(kOverview, kOverviewRows + 3, text, battery_.soc,
+                battery_.soc < 10 ? 2 : (battery_.soc < 25 ? 1 : 0));
+    } else {
+        set_row(kOverview, kOverviewRows + 3, "not available", 0, 0);
+    }
 }
 
 void UISystemPage::refresh_graphs()
 {
-    char text[24];
+    char text[40];
+    if (snapshot_.freq_mhz > 0)
+        std::snprintf(text, sizeof(text), "CPU  load %.2f, %d MHz", snapshot_.load1, snapshot_.freq_mhz);
+    else
+        std::snprintf(text, sizeof(text), "CPU  load %.2f", snapshot_.load1);
+    set_text(title_, text);
     for (int core = 0; core < graph_cores_; ++core) {
-        std::snprintf(text, sizeof(text), "Core %d   %d %%", core, snapshot_.core_percent[core]);
+        std::snprintf(text, sizeof(text), "Core %d   %d %%", core + 1, snapshot_.core_percent[core]);
         set_text(graph_label_[core], text);
         if (chart_[core]) lv_chart_refresh(chart_[core]);   // history array was shifted in place
     }
@@ -406,69 +449,46 @@ void UISystemPage::refresh_memory()
                   system_monitor::format_size_mb(s.swap_used_mb).c_str(),
                   system_monitor::format_size_mb(s.swap_total_mb).c_str(), swap);
     set_row(kMemory, 2, text, swap, level_for(static_cast<double>(s.swap_used_mb), 512, 1024));
-    const int disk = percent_of(s.disk_used_mb, s.disk_total_mb);
-    std::snprintf(text, sizeof(text), "%s of %s (%d %%)",
-                  system_monitor::format_size_mb(s.disk_used_mb).c_str(),
-                  system_monitor::format_size_mb(s.disk_total_mb).c_str(), disk);
-    set_row(kMemory, 3, text, disk, level_for(disk, 85, 95));
     for (int i = 0; i < kMemoryProcs; ++i) {
         if (i < static_cast<int>(processes_.by_ram.size())) {
             const auto &info = processes_.by_ram[i];
             std::snprintf(text, sizeof(text), "%ld MB", info.rss_mb);
-            set_item(kMemory, 5 + i, info.name.substr(0, 24), text);
-        } else set_item(kMemory, 5 + i, "", "");
+            set_item(kMemory, 4 + i, info.name.substr(0, 22), text);
+        } else set_item(kMemory, 4 + i, "", "");
     }
 }
 
-void UISystemPage::refresh_processes()
+// One list of programs, sorted by CPU or by RAM (ENTER switches), then the
+// hardware facts that matter: temperature, clock, Wi-Fi, SD card, uptime.
+void UISystemPage::refresh_programs()
 {
-    const std::vector<system_monitor::ProcessInfo> *lists[] = {&processes_.by_cpu, &processes_.by_ram};
-    char text[16];
-    for (int column = 0; column < 2; ++column) {
-        for (int i = 0; i < kProcRows; ++i) {
-            const bool have = i < static_cast<int>(lists[column]->size());
-            const auto *info = have ? &(*lists[column])[i] : nullptr;
-            set_text(proc_[column].name[i], info ? info->name.substr(0, 11).c_str() : "");
-            if (info) {
-                if (column == 0) std::snprintf(text, sizeof(text), "%d %%", info->cpu_percent);
-                else std::snprintf(text, sizeof(text), "%ld MB", info->rss_mb);
-            } else text[0] = 0;
-            set_text(proc_[column].value[i], text);
-        }
+    const auto &s = snapshot_;
+    char text[96];
+    set_text(rows_[kPrograms][0].label, sort_by_ram_ ? "Biggest programs by RAM   (ENTER: by CPU)"
+                                                     : "Busiest programs by CPU   (ENTER: by RAM)");
+    const auto &list = sort_by_ram_ ? processes_.by_ram : processes_.by_cpu;
+    for (int i = 0; i < kProgRows; ++i) {
+        if (i < static_cast<int>(list.size())) {
+            const auto &info = list[i];
+            std::snprintf(text, sizeof(text), "%d %% CPU, %ld MB", info.cpu_percent, info.rss_mb);
+            set_item(kPrograms, 1 + i, info.name.substr(0, 20), text);
+        } else set_item(kPrograms, 1 + i, "", "");
     }
-}
-
-void UISystemPage::refresh_network()
-{
-    cp0_wifi_status_t wifi{};
-    if (cp0_wifi_status_read(&wifi) != 0) wifi = {};
-    char text[64];
-    set_row(kNetwork, 0, wifi.connected ? wifi.ssid : "not connected");
-    if (wifi.connected && wifi.signal < 0) std::snprintf(text, sizeof(text), "%d dBm", wifi.signal);
-    else if (wifi.connected) std::snprintf(text, sizeof(text), "%d %% (100 % = strongest)", wifi.signal);
-    else std::snprintf(text, sizeof(text), "no signal");
-    set_row(kNetwork, 1, text);
-    const std::string ip = first_ipv4();
-    set_row(kNetwork, 2, ip.empty() ? "none" : ip);
-    const cp0_battery_info_t battery = cp0_battery_read();
-    if (!battery.valid) {
-        set_row(kNetwork, 3, "not available", 0, 0);
-        for (int i = 4; i < 8; ++i) set_row(kNetwork, i, "not available");
-        return;
-    }
-    const bool charging = (battery.flags & 1) != 0;
-    std::snprintf(text, sizeof(text), "%d %%", battery.soc);
-    set_row(kNetwork, 3, text, battery.soc, battery.soc < 10 ? 2 : (battery.soc < 25 ? 1 : 0));
-    set_row(kNetwork, 4, charging ? "Charging" : "Running on battery");
-    std::snprintf(text, sizeof(text), "%.2f V", battery.voltage_mv / 1000.0);
-    set_row(kNetwork, 5, text);
-    std::snprintf(text, sizeof(text), "%d mA  (%s)", std::abs(battery.current_ma),
-                  battery.current_ma < 0 ? "draining the battery"
-                                         : (charging ? "charging the battery" : "idle"));
-    set_row(kNetwork, 6, text);
-    std::snprintf(text, sizeof(text), "%d.%d \xC2\xB0""C", battery.temperature_c10 / 10,
-                  std::abs(battery.temperature_c10 % 10));
-    set_row(kNetwork, 7, text);
+    char temp[24] = "temp n/a";
+    if (s.temp_c10 > -1000) std::snprintf(temp, sizeof(temp), "%d.%d \xC2\xB0""C", s.temp_c10 / 10, s.temp_c10 % 10);
+    char clock[24] = "";
+    if (s.freq_mhz > 0) std::snprintf(clock, sizeof(clock), ", %d MHz", s.freq_mhz);
+    std::snprintf(text, sizeof(text), "%s%s%s", temp, clock,
+                  s.undervoltage == 1 ? ", low power!" : "");
+    set_row(kPrograms, 5, text);
+    set_row(kPrograms, 6, wifi_text_);
+    const int disk = percent_of(s.disk_used_mb, s.disk_total_mb);
+    std::snprintf(text, sizeof(text), "%s of %s, up %s",
+                  system_monitor::format_size_mb(s.disk_used_mb).c_str(),
+                  system_monitor::format_size_mb(s.disk_total_mb).c_str(),
+                  system_monitor::format_uptime(s.uptime_s).c_str());
+    (void)disk;
+    set_row(kPrograms, 7, text);
 }
 
 void UISystemPage::timer_cb(lv_timer_t *timer)
@@ -477,9 +497,11 @@ void UISystemPage::timer_cb(lv_timer_t *timer)
     if (!page) return;
     page->snapshot_ = page->sampler_.sample();
     ++page->tick_;
-    if ((page->page_ == kProcesses || page->page_ == kMemory) && page->tick_ % 3 == 0)
+    const int every = page->page_ == kOverview ? 5 : 3;   // /proc scans are the costly part
+    if (page->wants_processes() && page->tick_ % every == 0)
         page->processes_ = page->sampler_.sample_processes(kProcRows);
-    if (page->page_ == kNetwork && page->tick_ % 5 != 1) return;   // Wi-Fi status: every 5 s
+    if ((page->page_ == kOverview || page->page_ == kPrograms) && page->tick_ % 5 == 0)
+        page->read_slow_sources();
     page->refresh();
 }
 
@@ -504,6 +526,12 @@ void UISystemPage::on_event(lv_event_t *event)
     switch (key) {
     case LV_KEY_LEFT: show_page(page_ - 1); break;
     case LV_KEY_RIGHT: show_page(page_ + 1); break;
+    case LV_KEY_ENTER:
+        if (page_ == kPrograms) {
+            sort_by_ram_ = !sort_by_ram_;
+            refresh();
+        }
+        break;
     case LV_KEY_ESC:
         stop_timer();
         if (navigate_home) navigate_home();
