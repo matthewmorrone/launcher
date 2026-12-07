@@ -11,12 +11,14 @@
 // ============================================================
 //  System monitor  UISystemPage     (content area 320 x 150)
 //
-//  Five pages, LEFT / RIGHT (or Z / C) to switch, ESC to leave:
-//    1 CPU      overall use, load 1/5/15, temperature, clock, power, uptime
-//    2 Cores    one line graph per core, last 60 s
-//    3 Memory   RAM, swap and SD card with bars, top 3 processes by RAM
-//    4 Procs    top processes by CPU and by RAM
-//    5 Network  Wi-Fi, IP address and battery
+//  Five pages, LEFT / RIGHT (or Z / C) to switch, ESC to leave. Every row is
+//  "plain-language label  value with its unit":
+//    1 Processor          use, load average, temperature, clock speed,
+//                         power supply, uptime
+//    2 CPU cores          one graph per core, last 60 seconds
+//    3 Memory             RAM, swap, SD card, biggest RAM users
+//    4 Busiest programs   top 5 by CPU and by RAM
+//    5 Network & battery  Wi-Fi, IP address, battery
 //  Refreshes once a second from /proc and /sys only while this page is open.
 // ============================================================
 class UISystemPage : public AppPage
@@ -27,7 +29,9 @@ public:
 
 private:
     enum Page { kCpu = 0, kGraphs, kMemory, kProcesses, kNetwork, kPages };
-    static constexpr int kRows = 7;
+    enum class RowKind { Plain, Bar, Heading, Item };
+
+    static constexpr int kRows = 8;
     static constexpr int kMemoryProcs = 3;
     static constexpr int kProcRows = 5;
 
@@ -60,9 +64,10 @@ private:
 
     void build();
     lv_obj_t *make_panel(int y);
-    Row make_row(lv_obj_t *panel, int index, const char *label, bool with_bar);
+    Row make_row(lv_obj_t *panel, int index, const char *label, RowKind kind);
     void set_row(int page, int index, const std::string &value, int bar_percent = -1,
                  int level = 0);
+    void set_item(int page, int index, const std::string &name, const std::string &value);
     void show_page(int page);
     void refresh();
     void refresh_cpu();
