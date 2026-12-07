@@ -82,6 +82,12 @@ void UILaunchPage::handle_home_key(lv_event_t *event)
     const uint32_t key = elm->key_code;
     if (elm->key_state == KBD_KEY_PRESSED && launch_ &&
         navigation_.keyboard_navigation_enabled()) {
+        if (key == KEY_M && mods == 0) {
+            /* M = monitor: open the System screen (the top-bar RAM readout). */
+            audio_play_enter();
+            launch_->launch_named_app("System");
+            return;
+        }
         if (key == KEY_E && mods == 0) {
             launch_->edit_selected_folder();
             return;

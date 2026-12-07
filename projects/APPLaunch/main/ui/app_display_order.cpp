@@ -13,7 +13,7 @@
 
 namespace {
 
-constexpr std::array<std::string_view, 24> kBuiltInAppOrder = {
+constexpr std::array<std::string_view, 25> kBuiltInAppOrder = {
     "settings",
     "store",
     "cli",
@@ -21,6 +21,7 @@ constexpr std::array<std::string_view, 24> kBuiltInAppOrder = {
     "zclaw",
     "ssh",
     "ippanel",
+    "system",
     "files",
     "camera",
     "rec",

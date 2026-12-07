@@ -77,6 +77,8 @@ public:
     void edit_selected_app(const app &target);
     const char *folder_title() const;
     void launch_shortcut(unsigned slot);
+    /* Launch an app of the current list by its display name (e.g. "System"). */
+    void launch_named_app(const std::string &name);
     static std::string shortcut_app(unsigned slot);
     static bool set_shortcut_app(unsigned slot, const std::string &app_name);
     std::vector<std::string> shortcut_app_names() const;

@@ -106,6 +106,13 @@ void Launch::launch_shortcut(unsigned slot)
     if (found != app_list.end()) launch_app(&*found);
 }
 
+void Launch::launch_named_app(const std::string &name)
+{
+    const auto found = std::find_if(app_list.begin(), app_list.end(),
+        [&](const app &item) { return item.Name == name; });
+    if (found != app_list.end()) launch_app(&*found);
+}
+
 void Launch::launch_app(const app *selected)
 {
     if (!selected) return;

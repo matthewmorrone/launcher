@@ -345,10 +345,9 @@ private:
 };
 
 /**
- * @brief Built-in top-bar component showing system load: the 1-minute load
- * average, RAM in use and swap in use, each with a small meter. Reads
- * /proc/loadavg and /proc/meminfo on the existing status timer; meters and
- * numbers turn yellow/red as pressure rises.
+ * @brief Built-in top-bar component showing a RAM icon and the percentage of
+ * memory in use. The colour follows the worst of RAM, 1-minute load and swap
+ * in use. Reads /proc on the existing status timer.
  */
 class AppTopBarLoadComponent final : public AppTopBarComponent
 {
@@ -364,14 +363,9 @@ protected:
 
 private:
     static void child_delete_cb(lv_event_t *event);
-    void set_cell(int index, const char *value, const char *unit, int percent, int level);
-    static constexpr int kCells = 3;
-    lv_obj_t *cells_[kCells] = {};
-    lv_obj_t *icons_[kCells] = {};
-    lv_obj_t *values_[kCells] = {};
-    lv_obj_t *units_[kCells] = {};
-    lv_obj_t *meters_[kCells] = {};
-    int levels_[kCells] = {};
+    lv_obj_t *icon_ = nullptr;
+    lv_obj_t *value_ = nullptr;
+    int level_ = 0;
 };
 
 /**

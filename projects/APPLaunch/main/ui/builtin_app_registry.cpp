@@ -84,6 +84,8 @@ constexpr BuiltinAppRegistration BUILTIN_APPS[] = {
     {{"IP Panel", "ip_panel_100.png", "app_IP_Panel", true, false},
      nullptr, false, true, false, append_page_app<UIIpPanelPage>},
 #endif
+    {{"System", "system_100.png", "app_System", true, false},
+     nullptr, false, true, false, append_page_app<UISystemPage>},
     {{"Calculator", "math_100.png", "app_Math", true, false},
      "@calculator_exec", false, true, false, nullptr},
     {{"Snake", "game_100.png", "app_Game", true, false},
