@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=Voice Tools
+Exec=/usr/bin/python3 /home/pi/projects/zero-agent/voice_tools.py
+Terminal=true
+Icon=share/images/rec_100.png
+Type=Application

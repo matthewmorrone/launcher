@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=Codex
+Exec=/usr/bin/python3 /home/pi/projects/zero-agent/codex_chat.py
+Terminal=true
+Icon=share/images/cli_100.png
+Type=Application

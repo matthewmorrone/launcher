@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=My Apps
+Exec=/usr/bin/python3 /home/pi/projects/zero-agent/workshop.py
+Terminal=true
+Icon=share/images/python_100.png
+Type=Application
