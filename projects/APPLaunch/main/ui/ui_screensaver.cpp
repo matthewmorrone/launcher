@@ -169,10 +169,13 @@ void show_hint(const char *text)
      * block after the short TAB/ENTER instruction. */
     lv_obj_set_size(s_hint, LV_SIZE_CONTENT, AppPageRoot::kTopBarHeightPx);
     lv_obj_update_layout(s_hint);
-    /* Never cover the status icons: clip the mask at the title area's edge. */
+    /* Never cover the status icons. The hint normally replaces the title; when
+     * the status pills leave too little room for it, put it on a translucent
+     * strip just below the bar instead, leaving the title visible. */
     const int32_t limit = UIAppTopBar::title_area_right(lv_screen_active());
-    if (limit > 0 && lv_obj_get_width(s_hint) > limit) lv_obj_set_width(s_hint, limit);
-    lv_obj_set_pos(s_hint, 0, 0);
+    const bool fits = limit < 0 || lv_obj_get_width(s_hint) <= limit;
+    lv_obj_set_style_bg_opa(s_hint, fits ? LV_OPA_COVER : LV_OPA_70, 0);
+    lv_obj_set_pos(s_hint, 0, fits ? 0 : AppPageRoot::kTopBarHeightPx);
     lv_obj_move_foreground(s_hint);
     lv_obj_clear_flag(s_hint, LV_OBJ_FLAG_HIDDEN);
 }

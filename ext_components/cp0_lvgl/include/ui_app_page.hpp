@@ -364,10 +364,12 @@ protected:
 
 private:
     static void child_delete_cb(lv_event_t *event);
-    void set_cell(int index, const char *text, int percent, int level);
+    void set_cell(int index, const char *value, const char *unit, int percent, int level);
     static constexpr int kCells = 3;
     lv_obj_t *cells_[kCells] = {};
+    lv_obj_t *icons_[kCells] = {};
     lv_obj_t *values_[kCells] = {};
+    lv_obj_t *units_[kCells] = {};
     lv_obj_t *meters_[kCells] = {};
     int levels_[kCells] = {};
 };
