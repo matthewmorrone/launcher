@@ -8,8 +8,10 @@
 #include "cp0_lvgl_app.h"
 #include "input_keys.h"
 
+#include <algorithm>
 #include <arpa/inet.h>
 #include <cstdio>
+#include <cstring>
 #include <ifaddrs.h>
 #include <net/if.h>
 
@@ -26,7 +28,7 @@ constexpr uint32_t kHot = 0xFF5050;
 constexpr int kRowHeight = 18;
 constexpr int kBodyTop = 20;
 
-const char *const kPageNames[] = {"CPU", "Memory", "Processes", "Network & power"};
+const char *const kPageNames[] = {"CPU", "CPU cores", "Memory", "Processes", "Network & power"};
 
 uint32_t level_color(int level) { return level >= 2 ? kHot : (level == 1 ? kWarn : kOk); }
 
@@ -76,11 +78,11 @@ std::string first_ipv4()
 UISystemPage::UISystemPage() : AppPage()
 {
     set_page_title("SYSTEM");
+    sampler_.sample();                     // prime the CPU counters
+    snapshot_ = sampler_.sample();
     build();
     if (root_screen_ && background_) {
         lv_obj_add_event_cb(root_screen_, key_cb, LV_EVENT_ALL, this);
-        sampler_.sample();                 // prime the CPU counters
-        snapshot_ = sampler_.sample();
         show_page(0);
         timer_ = lv_timer_create(timer_cb, 1000, this);
     }
@@ -173,24 +175,26 @@ void UISystemPage::build()
         panels_[page] = make_panel(kBodyTop);
         if (!panels_[page]) return;
     }
-    static const char *const cpu_labels[] = {"CPU", "Cores", "Load", "Temp", "Clock", "Power", "Uptime"};
-    for (int i = 0; i < kRows; ++i) rows_[0][i] = make_row(panels_[0], i, cpu_labels[i], i == 0);
-    static const char *const mem_labels[] = {"RAM", "Free", "Cache", "Swap", "SD card"};
-    for (int i = 0; i < 5; ++i)
-        rows_[1][i] = make_row(panels_[1], i, mem_labels[i], i == 0 || i == 3 || i == 4);
+    static const char *const cpu_labels[] = {"CPU", "Load", "Temp", "Clock", "Power", "Uptime"};
+    for (int i = 0; i < 6; ++i) rows_[kCpu][i] = make_row(panels_[kCpu], i, cpu_labels[i], i == 0);
+    static const char *const mem_labels[] = {"RAM", "Free", "Swap", "SD card", "Top 1", "Top 2", "Top 3"};
+    for (int i = 0; i < kRows; ++i)
+        rows_[kMemory][i] = make_row(panels_[kMemory], i, mem_labels[i], i == 0 || i == 2 || i == 3);
     static const char *const net_labels[] = {"Wi-Fi", "Signal", "IP", "Battery", "Charge", "Power", "Temp"};
-    for (int i = 0; i < kRows; ++i) rows_[3][i] = make_row(panels_[3], i, net_labels[i], i == 4);
+    for (int i = 0; i < kRows; ++i)
+        rows_[kNetwork][i] = make_row(panels_[kNetwork], i, net_labels[i], i == 4);
+    build_graphs(snapshot_.cores);
     // Processes: two columns of name + value.
     static const char *const column_title[] = {"By CPU", "By RAM"};
     for (int column = 0; column < 2; ++column) {
         const int x = column * 160;
-        lv_obj_t *heading = make_label(panels_[2], column_title[column], kLabelColor,
+        lv_obj_t *heading = make_label(panels_[kProcesses], column_title[column], kLabelColor,
                                        &lv_font_montserrat_12);
         if (heading) lv_obj_set_pos(heading, x + 6, 2);
         for (int i = 0; i < kProcRows; ++i) {
             const int y = (i + 1) * kRowHeight + 2;
-            proc_[column].name[i] = make_label(panels_[2], "", kValueColor, &lv_font_montserrat_12);
-            proc_[column].value[i] = make_label(panels_[2], "", kValueColor, &lv_font_montserrat_12);
+            proc_[column].name[i] = make_label(panels_[kProcesses], "", kValueColor, &lv_font_montserrat_12);
+            proc_[column].value[i] = make_label(panels_[kProcesses], "", kValueColor, &lv_font_montserrat_12);
             if (proc_[column].name[i]) {
                 lv_obj_set_size(proc_[column].name[i], 92, 16);
                 lv_obj_set_pos(proc_[column].name[i], x + 6, y);
@@ -201,6 +205,47 @@ void UISystemPage::build()
                 lv_obj_set_style_text_align(proc_[column].value[i], LV_TEXT_ALIGN_RIGHT, 0);
             }
         }
+    }
+}
+
+// One cell per core in a two-column grid: "Core N  37%" over a line graph of
+// the last kHistory seconds. The charts read the model's history arrays directly.
+void UISystemPage::build_graphs(int cores)
+{
+    static_assert(system_monitor::kNoSample == LV_CHART_POINT_NONE, "history marker");
+    graph_cores_ = std::min(std::max(cores, 0), system_monitor::kMaxCores);
+    if (!panels_[kGraphs] || graph_cores_ == 0) return;
+    const int grid_rows = (graph_cores_ + 1) / 2;
+    const int cell_h = (150 - kBodyTop - 2) / grid_rows;
+    for (int core = 0; core < graph_cores_; ++core) {
+        const int x = (core % 2) * 160 + 4;
+        const int y = (core / 2) * cell_h + 1;
+        graph_label_[core] = make_label(panels_[kGraphs], "", kLabelColor, &lv_font_montserrat_12);
+        if (graph_label_[core]) {
+            lv_obj_set_size(graph_label_[core], 150, 14);
+            lv_obj_set_pos(graph_label_[core], x, y);
+        }
+        lv_obj_t *chart = lv_chart_create(panels_[kGraphs]);
+        chart_[core] = chart;
+        if (!chart) continue;
+        lv_obj_set_size(chart, 152, cell_h - 18);
+        lv_obj_set_pos(chart, x, y + 15);
+        lv_chart_set_type(chart, LV_CHART_TYPE_LINE);
+        lv_chart_set_point_count(chart, system_monitor::kHistory);
+        lv_chart_set_range(chart, LV_CHART_AXIS_PRIMARY_Y, 0, 100);
+        lv_chart_set_div_line_count(chart, 0, 0);
+        lv_obj_set_style_bg_color(chart, lv_color_hex(kTrackColor), 0);
+        lv_obj_set_style_bg_opa(chart, LV_OPA_COVER, 0);
+        lv_obj_set_style_border_width(chart, 0, 0);
+        lv_obj_set_style_radius(chart, 2, 0);
+        lv_obj_set_style_pad_all(chart, 0, 0);
+        lv_obj_set_style_size(chart, 0, 0, LV_PART_INDICATOR);   // no point markers
+        lv_obj_set_style_line_width(chart, 2, LV_PART_ITEMS);
+        lv_obj_clear_flag(chart, static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_SCROLLABLE |
+                                                             LV_OBJ_FLAG_CLICKABLE));
+        series_[core] = lv_chart_add_series(chart, lv_color_hex(kOk), LV_CHART_AXIS_PRIMARY_Y);
+        if (series_[core])
+            lv_chart_set_ext_y_array(chart, series_[core], sampler_.core_history(core));
     }
 }
 
@@ -228,7 +273,7 @@ void UISystemPage::show_page(int page)
     std::snprintf(text, sizeof(text), LV_SYMBOL_LEFT " %d/%d " LV_SYMBOL_RIGHT, page_ + 1, kPages);
     if (pager_) lv_label_set_text(pager_, text);
     tick_ = 0;
-    if (page_ == 2) {
+    if (page_ == kProcesses || page_ == kMemory) {
         processes_ = sampler_.sample_processes(kProcRows);   // baseline; real rates next scan
     }
     refresh();
@@ -237,9 +282,10 @@ void UISystemPage::show_page(int page)
 void UISystemPage::refresh()
 {
     switch (page_) {
-    case 0: refresh_cpu(); break;
-    case 1: refresh_memory(); break;
-    case 2: refresh_processes(); break;
+    case kCpu: refresh_cpu(); break;
+    case kGraphs: refresh_graphs(); break;
+    case kMemory: refresh_memory(); break;
+    case kProcesses: refresh_processes(); break;
     default: refresh_network(); break;
     }
 }
@@ -249,46 +295,57 @@ void UISystemPage::refresh_cpu()
     const auto &s = snapshot_;
     char text[64];
     std::snprintf(text, sizeof(text), "%d%%", s.cpu_percent);
-    set_row(0, 0, text, s.cpu_percent, level_for(s.cpu_percent, 70, 90));
-    std::string cores;
-    for (int i = 0; i < s.cores && i < system_monitor::kMaxCores; ++i) {
-        std::snprintf(text, sizeof(text), "%s%d", i ? " | " : "", s.core_percent[i]);
-        cores += text;
-    }
-    set_row(0, 1, cores + " %");
+    set_row(kCpu, 0, text, s.cpu_percent, level_for(s.cpu_percent, 70, 90));
     std::snprintf(text, sizeof(text), "%.2f  %.2f  %.2f  (%d cores)", s.load1, s.load5,
                   s.load15, s.cores);
-    set_row(0, 2, text);
+    set_row(kCpu, 1, text);
     if (s.temp_c10 > -1000) std::snprintf(text, sizeof(text), "%d.%d \xC2\xB0""C", s.temp_c10 / 10, s.temp_c10 % 10);
     else std::snprintf(text, sizeof(text), "not available");
-    set_row(0, 3, text);
+    set_row(kCpu, 2, text);
     if (s.freq_mhz > 0) std::snprintf(text, sizeof(text), "%d MHz (max %d MHz)", s.freq_mhz, s.max_freq_mhz);
     else std::snprintf(text, sizeof(text), "not available");
-    set_row(0, 4, text);
-    set_row(0, 5, s.undervoltage == 1 ? "Under-voltage detected"
+    set_row(kCpu, 3, text);
+    set_row(kCpu, 4, s.undervoltage == 1 ? "Under-voltage detected"
                   : (s.undervoltage == 0 ? "OK" : "not available"));
-    set_row(0, 6, system_monitor::format_uptime(s.uptime_s));
+    set_row(kCpu, 5, system_monitor::format_uptime(s.uptime_s));
+}
+
+void UISystemPage::refresh_graphs()
+{
+    char text[24];
+    for (int core = 0; core < graph_cores_; ++core) {
+        std::snprintf(text, sizeof(text), "Core %d   %d%%", core, snapshot_.core_percent[core]);
+        if (graph_label_[core] && std::strcmp(lv_label_get_text(graph_label_[core]), text) != 0)
+            lv_label_set_text(graph_label_[core], text);
+        if (chart_[core]) lv_chart_refresh(chart_[core]);   // history array was shifted in place
+    }
 }
 
 void UISystemPage::refresh_memory()
 {
     const auto &s = snapshot_;
-    char text[64];
+    char text[80];
     const int ram = percent_of(s.mem_used_mb, s.mem_total_mb);
     std::snprintf(text, sizeof(text), "%ld / %ld MB", s.mem_used_mb, s.mem_total_mb);
-    set_row(1, 0, text, ram, level_for(ram, 75, 90));
-    std::snprintf(text, sizeof(text), "%ld MB available", s.mem_available_mb);
-    set_row(1, 1, text);
-    std::snprintf(text, sizeof(text), "%ld MB", s.mem_cached_mb);
-    set_row(1, 2, text);
+    set_row(kMemory, 0, text, ram, level_for(ram, 75, 90));
+    std::snprintf(text, sizeof(text), "%ld MB available, %ld MB cache", s.mem_available_mb,
+                  s.mem_cached_mb);
+    set_row(kMemory, 1, text);
     const int swap = percent_of(s.swap_used_mb, s.swap_total_mb);
     std::snprintf(text, sizeof(text), "%s / %s", system_monitor::format_size_mb(s.swap_used_mb).c_str(),
                   system_monitor::format_size_mb(s.swap_total_mb).c_str());
-    set_row(1, 3, text, swap, level_for(static_cast<double>(s.swap_used_mb), 512, 1024));
+    set_row(kMemory, 2, text, swap, level_for(static_cast<double>(s.swap_used_mb), 512, 1024));
     const int disk = percent_of(s.disk_used_mb, s.disk_total_mb);
     std::snprintf(text, sizeof(text), "%s / %s", system_monitor::format_size_mb(s.disk_used_mb).c_str(),
                   system_monitor::format_size_mb(s.disk_total_mb).c_str());
-    set_row(1, 4, text, disk, level_for(disk, 85, 95));
+    set_row(kMemory, 3, text, disk, level_for(disk, 85, 95));
+    for (int i = 0; i < kMemoryProcs; ++i) {
+        if (i < static_cast<int>(processes_.by_ram.size())) {
+            const auto &info = processes_.by_ram[i];
+            std::snprintf(text, sizeof(text), "%s  %ld MB", info.name.substr(0, 14).c_str(), info.rss_mb);
+        } else text[0] = 0;
+        set_row(kMemory, 4 + i, text);
+    }
 }
 
 void UISystemPage::refresh_processes()
@@ -316,30 +373,30 @@ void UISystemPage::refresh_network()
     cp0_wifi_status_t wifi{};
     if (cp0_wifi_status_read(&wifi) != 0) wifi = {};
     char text[64];
-    set_row(3, 0, wifi.connected ? wifi.ssid : "not connected");
+    set_row(kNetwork, 0, wifi.connected ? wifi.ssid : "not connected");
     if (wifi.connected && wifi.signal < 0) std::snprintf(text, sizeof(text), "%d dBm", wifi.signal);
     else if (wifi.connected) std::snprintf(text, sizeof(text), "%d %%", wifi.signal);
     else std::snprintf(text, sizeof(text), "-");
-    set_row(3, 1, text);
+    set_row(kNetwork, 1, text);
     const std::string ip = first_ipv4();
-    set_row(3, 2, ip.empty() ? "-" : ip);
+    set_row(kNetwork, 2, ip.empty() ? "-" : ip);
     const cp0_battery_info_t battery = cp0_battery_read();
     if (!battery.valid) {
-        set_row(3, 3, "not available");
-        set_row(3, 4, "-", 0, 0);
-        set_row(3, 5, "-");
-        set_row(3, 6, "-");
+        set_row(kNetwork, 3, "not available");
+        set_row(kNetwork, 4, "-", 0, 0);
+        set_row(kNetwork, 5, "-");
+        set_row(kNetwork, 6, "-");
         return;
     }
     const bool charging = (battery.flags & 1) != 0;
-    set_row(3, 3, charging ? "Charging" : "Discharging");
+    set_row(kNetwork, 3, charging ? "Charging" : "Discharging");
     std::snprintf(text, sizeof(text), "%d%%", battery.soc);
-    set_row(3, 4, text, battery.soc, battery.soc < 10 ? 2 : (battery.soc < 25 ? 1 : 0));
+    set_row(kNetwork, 4, text, battery.soc, battery.soc < 10 ? 2 : (battery.soc < 25 ? 1 : 0));
     std::snprintf(text, sizeof(text), "%.2f V  %d mA", battery.voltage_mv / 1000.0, battery.current_ma);
-    set_row(3, 5, text);
+    set_row(kNetwork, 5, text);
     std::snprintf(text, sizeof(text), "%d.%d \xC2\xB0""C", battery.temperature_c10 / 10,
                   std::abs(battery.temperature_c10 % 10));
-    set_row(3, 6, text);
+    set_row(kNetwork, 6, text);
 }
 
 void UISystemPage::timer_cb(lv_timer_t *timer)
@@ -348,9 +405,9 @@ void UISystemPage::timer_cb(lv_timer_t *timer)
     if (!page) return;
     page->snapshot_ = page->sampler_.sample();
     ++page->tick_;
-    if (page->page_ == 2 && page->tick_ % 3 == 0)
+    if ((page->page_ == kProcesses || page->page_ == kMemory) && page->tick_ % 3 == 0)
         page->processes_ = page->sampler_.sample_processes(kProcRows);
-    if (page->page_ == 3 && page->tick_ % 5 != 1) return;   // Wi-Fi status: every 5 s
+    if (page->page_ == kNetwork && page->tick_ % 5 != 1) return;   // Wi-Fi status: every 5 s
     page->refresh();
 }
 

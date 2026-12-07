@@ -15,6 +15,8 @@
 namespace system_monitor {
 
 constexpr int kMaxCores = 8;
+constexpr int kHistory = 60;                  // seconds of per-core CPU history
+constexpr int32_t kNoSample = INT32_MAX;      // equals LV_CHART_POINT_NONE
 
 struct Snapshot {
     // CPU
@@ -57,6 +59,10 @@ class Sampler {
 public:
     Sampler();
     Snapshot sample();
+    // Per-core CPU % for the last kHistory samples (one per sample() call),
+    // oldest first; slots not yet filled hold kNoSample. The array is stable
+    // storage, so a chart may point at it directly.
+    int32_t *core_history(int core) { return history_[core].data(); }
     // Scans /proc/<pid>/stat once per call; call it a few seconds apart.
     Processes sample_processes(std::size_t top_n);
 
@@ -65,6 +71,7 @@ private:
     std::array<CpuPrev, kMaxCores + 1> cpu_prev_{};
     std::unordered_map<int, uint64_t> proc_prev_ticks_;
     int64_t proc_prev_ms_ = 0;
+    std::array<std::array<int32_t, kHistory>, kMaxCores> history_;
     std::string undervoltage_path_;
 };
 

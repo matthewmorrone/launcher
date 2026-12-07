@@ -10,5 +10,7 @@ int main(){
  assert(parse_proc_stat_line("123 (my (weird) proc) S 1 123 123 0 -1 4194560 1000 0 0 0 100 50 0 0 20 0 1 0 5000 1000000 2500 18446744073709551615 0 0 0 0 0",n,t,r));
  assert(n=="my (weird) proc"&&t==150&&r==2500);
  assert(format_uptime(3725)=="1 h 2 min"&&format_size_mb(1536)=="1.5 GB"&&format_size_mb(85)=="85 MB");
- Sampler s; Snapshot x=s.sample(); s.sample_processes(3); printf("ok cores=%d\n",x.cores);
+ Sampler s; assert(s.core_history(0)[0]==kNoSample);
+ Snapshot x=s.sample(); assert(s.core_history(0)[kHistory-1]>=0&&s.core_history(0)[kHistory-1]<=100&&s.core_history(0)[kHistory-2]==kNoSample);
+ s.sample(); assert(s.core_history(0)[kHistory-3]==kNoSample&&s.core_history(0)[kHistory-2]!=kNoSample); s.sample_processes(3); printf("ok cores=%d\n",x.cores);
 }

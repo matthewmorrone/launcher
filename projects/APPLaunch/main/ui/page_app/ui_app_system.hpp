@@ -11,12 +11,12 @@
 // ============================================================
 //  System monitor  UISystemPage     (content area 320 x 150)
 //
-//  Four pages, LEFT / RIGHT (or Z / C) to switch, ESC to leave:
-//    1 CPU      overall + per-core use, load 1/5/15, temperature, clock,
-//               power state, uptime
-//    2 Memory   RAM, swap and SD card with bars
-//    3 Procs    top processes by CPU and by RAM
-//    4 Network  Wi-Fi, IP address and battery
+//  Five pages, LEFT / RIGHT (or Z / C) to switch, ESC to leave:
+//    1 CPU      overall use, load 1/5/15, temperature, clock, power, uptime
+//    2 Cores    one line graph per core, last 60 s
+//    3 Memory   RAM, swap and SD card with bars, top 3 processes by RAM
+//    4 Procs    top processes by CPU and by RAM
+//    5 Network  Wi-Fi, IP address and battery
 //  Refreshes once a second from /proc and /sys only while this page is open.
 // ============================================================
 class UISystemPage : public AppPage
@@ -26,8 +26,9 @@ public:
     ~UISystemPage() override;
 
 private:
-    static constexpr int kPages = 4;
+    enum Page { kCpu = 0, kGraphs, kMemory, kProcesses, kNetwork, kPages };
     static constexpr int kRows = 7;
+    static constexpr int kMemoryProcs = 3;
     static constexpr int kProcRows = 5;
 
     struct Row {
@@ -49,6 +50,10 @@ private:
     std::array<lv_obj_t *, kPages> panels_{};
     std::array<std::array<Row, kRows>, kPages> rows_{};
     std::array<ProcColumn, 2> proc_{};
+    std::array<lv_obj_t *, system_monitor::kMaxCores> graph_label_{};
+    std::array<lv_obj_t *, system_monitor::kMaxCores> chart_{};
+    std::array<lv_chart_series_t *, system_monitor::kMaxCores> series_{};
+    int graph_cores_ = 0;
     lv_timer_t *timer_ = nullptr;
     int page_ = 0;
     int tick_ = 0;
@@ -61,6 +66,8 @@ private:
     void show_page(int page);
     void refresh();
     void refresh_cpu();
+    void refresh_graphs();
+    void build_graphs(int cores);
     void refresh_memory();
     void refresh_processes();
     void refresh_network();

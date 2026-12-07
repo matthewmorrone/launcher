@@ -116,6 +116,7 @@ std::string format_size_mb(long megabytes)
 
 Sampler::Sampler()
 {
+    for (auto &core : history_) core.fill(kNoSample);
     // The firmware hwmon device reports under-voltage; its index can move.
     const char *base = "/sys/devices/platform/soc/soc:firmware/raspberrypi-hwmon/hwmon";
     if (DIR *dir = opendir(base)) {
@@ -158,6 +159,11 @@ Snapshot Sampler::sample()
         std::fclose(file);
     }
     if (snap.cores == 0) snap.cores = static_cast<int>(sysconf(_SC_NPROCESSORS_ONLN));
+    for (int core = 0; core < snap.cores && core < kMaxCores; ++core) {
+        auto &line = history_[core];
+        std::memmove(line.data(), line.data() + 1, (kHistory - 1) * sizeof(int32_t));
+        line[kHistory - 1] = snap.core_percent[core];
+    }
 
     if (FILE *file = std::fopen("/proc/meminfo", "r")) {
         char line[96];
