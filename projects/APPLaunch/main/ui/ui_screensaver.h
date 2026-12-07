@@ -16,6 +16,11 @@ struct key_item;
  * the lock screen, not the removed bouncing-image screensaver. */
 void ui_screensaver_init(void);
 void ui_screensaver_deinit(void);
+
+/* Lock now, as holding TAB does. */
+void ui_screensaver_lock(void);
+/* Unlock without the TAB, ENTER sequence (CYD unlock gesture). */
+void ui_screensaver_unlock(void);
 int ui_screensaver_filter_key(const struct key_item *item);
 /* Includes the exit animation, until the working screen is fully visible. */
 int ui_screensaver_is_active(void);

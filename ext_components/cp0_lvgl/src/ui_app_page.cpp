@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: MIT
  */
 
+#include <unistd.h>
 #include "ui_app_page.hpp"
 #include <algorithm>
 #include <cstdio>
@@ -1125,11 +1126,17 @@ void AppTopBarRegion::on_top_bar_deleted()
     lifecycle_->stop();
 }
 
+namespace {
+// The CYD mirror creates this file while it is connected. The external screen
+// has its own status bar, so ours is hidden.
+bool external_status_bar() { return access("/tmp/cyd-connected", F_OK) == 0; }
+} // namespace
+
 void AppTopBarRegion::enable()
 {
     if (enabled_) return;
     if (!page_.screen() || !top_bar_.container()) return;
-    top_bar_.set_visible(true);
+    top_bar_.set_visible(!external_status_bar());
     top_bar_.set_active(true);
     update_time();
     update_status();
@@ -1234,8 +1241,10 @@ void AppTopBarRegion::battery_event_cb(lv_event_t *event)
 void AppTopBarRegion::time_timer_cb(lv_timer_t *timer)
 {
     auto *self = static_cast<AppTopBarRegion *>(lv_timer_get_user_data(timer));
-    cp0::callback::invoke_if_present(
-        self, [](AppTopBarRegion &region) { region.update_time(); });
+    cp0::callback::invoke_if_present(self, [](AppTopBarRegion &region) {
+        region.top_bar_.set_visible(!external_status_bar());
+        region.update_time();
+    });
 }
 
 void AppTopBarRegion::status_timer_cb(lv_timer_t *timer)

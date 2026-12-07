@@ -24,6 +24,7 @@
 #include "model/standby_power.hpp"
 #include "ui_app_page.hpp"
 
+#include <cstdio>
 #include <algorithm>
 #include <future>
 #include <string>
@@ -470,8 +471,12 @@ void create_objects()
     lv_obj_add_flag(s_overlay, LV_OBJ_FLAG_HIDDEN);
 }
 
+// The CYD mirror watches for this file to blank its own bars while locked.
+constexpr const char *kLockedFlag = "/tmp/launcher-locked";
+
 void stop_screensaver(bool was_active = false, bool animated = false)
 {
+    std::remove(kLockedFlag);
     const bool active = was_active || s_model.active();
     if (active)
         start_system_sound_prepare();
@@ -534,6 +539,7 @@ void enter_lockscreen(bool manual = false)
     const uint32_t now = lv_tick_get();
     s_manual_lock = manual;
     s_model.activate();
+    if (FILE *flag = std::fopen(kLockedFlag, "w")) std::fclose(flag);
     s_lock.reset(now);
     launcher_battery_ui::refresh_visibility();
 
@@ -670,6 +676,7 @@ extern "C" void ui_screensaver_init(void)
         return;
     // A previous launcher may have died during ESC sleep with Wi-Fi off.
     s_standby.recover();
+    std::remove(kLockedFlag);
     create_objects();
     s_model.set_foreground(true, lv_tick_get());
     s_timer = lv_timer_create(timer_cb, kIdleCheckMs, nullptr);
@@ -679,6 +686,24 @@ extern "C" void ui_screensaver_init(void)
             s_timer = nullptr;
         }
         s_model.set_foreground(false, 0);
+    }
+}
+
+extern "C" void ui_screensaver_unlock(void)
+{
+    try {
+        if (s_model.active() && !s_exiting) stop_screensaver(true, true);
+    } catch (...) {
+        stop_screensaver();
+    }
+}
+
+extern "C" void ui_screensaver_lock(void)
+{
+    try {
+        if (!s_model.active() && !s_exiting) enter_lockscreen(true);
+    } catch (...) {
+        stop_screensaver();
     }
 }
 

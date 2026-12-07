@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: MIT
  */
 
+#include "launcher_media_osd.h"
 #include "launch.h"
 
 #include "app_registry.h"
@@ -484,6 +485,27 @@ void Launch::run_command(const std::string &line)
         if (arg.empty()) launcher_toast().hide();
         else if (verb == "toastp") launcher_toast().show_persistent(arg.c_str());
         else launcher_toast().show(arg.c_str());
+        return;
+    }
+    // Commands for on-screen buttons that live outside the launcher.
+    if (verb == "unlock") {
+        ui_screensaver_unlock();
+        return;
+    }
+    if (verb == "lock") {
+        ui_screensaver_lock();
+        return;
+    }
+    if (verb == "level") {  // "volume N" or "brightness N": show the level pop-up
+        const bool volume = arg.rfind("volume ", 0) == 0;
+        const int pct = std::atoi(arg.c_str() + arg.find(' ') + 1);
+        launcher_media_osd().show_level(
+            volume ? "Volume" : "Brightness",
+            !volume ? LV_SYMBOL_TINT : pct == 0 ? LV_SYMBOL_MUTE : LV_SYMBOL_VOLUME_MAX, pct);
+        return;
+    }
+    if (verb == "home" && page_lifecycle_.state() != LauncherPageState::HOME) {
+        if (app_Page && LVGL_RUN_FLAGE != 0) go_back_home();
         return;
     }
     if (page_lifecycle_.state() != LauncherPageState::HOME) return;
