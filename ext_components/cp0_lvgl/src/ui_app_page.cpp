@@ -774,7 +774,7 @@ bool read_system_load(SystemLoadSample &out)
     return true;
 }
 
-constexpr uint32_t kLoadNormal = 0xBBBBBB;
+constexpr uint32_t kLoadNormal = 0xFFFFFF;
 constexpr uint32_t kLoadWarn = 0xFFCC33;
 constexpr uint32_t kLoadHot = 0xFF5050;
 
@@ -808,13 +808,13 @@ void AppTopBarLoadComponent::on_create(lv_obj_t *obj)
     icon_ = lv_label_create(obj);
     if (!icon_) return;
     lv_obj_add_event_cb(icon_, child_delete_cb, LV_EVENT_DELETE, this);
-    lv_obj_set_style_text_font(icon_, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_font(icon_, LV_FONT_DEFAULT, 0);
     lv_obj_set_style_text_color(icon_, lv_color_hex(kLoadNormal), 0);
     lv_label_set_text(icon_, LV_SYMBOL_SD_CARD);
     value_ = lv_label_create(obj);
     if (!value_) return;
     lv_obj_add_event_cb(value_, child_delete_cb, LV_EVENT_DELETE, this);
-    lv_obj_set_style_text_font(value_, &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_font(value_, LV_FONT_DEFAULT, 0);
     lv_obj_set_style_text_color(value_, lv_color_hex(kLoadNormal), 0);
     lv_label_set_text(value_, "");
     set_width(LV_SIZE_CONTENT);
