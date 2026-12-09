@@ -742,7 +742,8 @@ namespace {
 
 struct SystemLoadSample {
     double load1 = 0.0;
-    int mem_percent = 0;
+    long mem_available_mb = 0;
+    int mem_available_percent = 100;
     long swap_mb = 0;
 };
 
@@ -770,7 +771,8 @@ bool read_system_load(SystemLoadSample &out)
     }
     std::fclose(file);
     if (total <= 0 || available < 0) return false;
-    out.mem_percent = static_cast<int>((total - available) * 100 / total);
+    out.mem_available_mb = available / 1024;
+    out.mem_available_percent = static_cast<int>(available * 100 / total);
     out.swap_mb = (swap_total > 0 && swap_free >= 0) ? (swap_total - swap_free) / 1024 : 0;
     return true;
 }
@@ -797,9 +799,12 @@ AppTopBarLoadComponent::~AppTopBarLoadComponent()
     unmount();
 }
 
-// A RAM icon and the percentage of memory in use. The colour follows the worst
-// of RAM (75/90 %), 1-minute load (2/4) and swap in use (512/1024 MB), so it
-// also warns when the CPU is pegged or the device is swapping.
+// A RAM icon and the memory still available to programs, in MB. Available
+// memory (MemAvailable) already counts reclaimable file cache as free, and is
+// the number that falls when the device is really short of RAM; "used" memory
+// also includes the kernel and reserved buffers and always reads high. The
+// colour follows the worst of available RAM (under 20 % / 10 % of total),
+// 1-minute load (2/4) and swap in use (512/1024 MB).
 void AppTopBarLoadComponent::on_create(lv_obj_t *obj)
 {
     lv_obj_set_flex_flow(obj, LV_FLEX_FLOW_ROW);
@@ -839,10 +844,11 @@ void AppTopBarLoadComponent::refresh()
         set_visible(false);
         return;
     }
-    char text[8];
-    std::snprintf(text, sizeof(text), "%d%%", sample.mem_percent);
+    char text[12];
+    std::snprintf(text, sizeof(text), "%ldM", sample.mem_available_mb);
     if (std::strcmp(lv_label_get_text(value_), text) != 0) lv_label_set_text(value_, text);
-    int level = pressure_level(sample.mem_percent, 75, 90);
+    // Low available memory is the warning, so the comparison is inverted.
+    int level = pressure_level(100 - sample.mem_available_percent, 80, 90);
     level = std::max(level, pressure_level(sample.load1, 2.0, 4.0));
     level = std::max(level, pressure_level(static_cast<double>(sample.swap_mb), 512, 1024));
     if (level != level_) {
