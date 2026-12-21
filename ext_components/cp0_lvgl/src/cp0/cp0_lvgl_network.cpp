@@ -169,7 +169,7 @@ public:
 
         std::string output;
         command_result = cp0_process_commands::capture_argv_with_timeout(
-            {"nmcli", "-t", "-f", "SSID,SIGNAL,SECURITY,IN-USE",
+            {"nmcli", "-t", "-f", "SSID,SIGNAL,SECURITY,IN-USE,FREQ,DEVICE",
              "dev", "wifi", "list"}, output, kScanCommandTimeoutMs);
         if (command_result == -ETIMEDOUT) return CP0_WIFI_ERROR_TIMEOUT;
         if (command_result != 0) return cp0::wifi::classify_command_failure(output);
@@ -198,6 +198,7 @@ public:
             ap.signal = parsed.signal;
             cp0_copy_string(ap.security, sizeof(ap.security), parsed.security);
             ap.in_use = parsed.in_use ? 1 : 0;
+            ap.frequency_mhz = parsed.frequency_mhz;
             ap.saved = saved_profiles.count(parsed.ssid) != 0 ? 1 : 0;
             aps.push_back(ap);
         }
@@ -524,7 +525,7 @@ private:
         output.clear();
         if (cp0_process_commands::capture_argv_with_timeout(
                 {"nmcli", "-t", "-f", "IN-USE,SIGNAL,SSID", "dev", "wifi", "list",
-                 "--rescan", "no"}, output, 2000) == 0) {
+                 "ifname", wifi_iface, "--rescan", "no"}, output, 2000) == 0) {
             cp0::network::Status parsed;
             parsed.ssid = st.ssid;
             cp0::network::apply_active_wifi(output, parsed);

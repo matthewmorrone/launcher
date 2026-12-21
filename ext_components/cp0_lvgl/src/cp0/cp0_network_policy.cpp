@@ -52,6 +52,14 @@ bool parse_signal(std::string_view text, int &signal)
     return true;
 }
 
+// nmcli prints "2412 MHz". Returns 0 when there is no usable number.
+int parse_frequency(std::string_view text)
+{
+    int parsed = 0;
+    const auto result = std::from_chars(text.data(), text.data() + text.size(), parsed);
+    return result.ec == std::errc{} && parsed >= 2400 && parsed <= 7125 ? parsed : 0;
+}
+
 } // namespace
 
 std::vector<std::string> split_terse_fields(const std::string &line)
@@ -84,7 +92,7 @@ std::vector<AccessPoint> parse_scan_output(const std::string &output)
             continue;
 
         const auto fields = split_terse_fields(line);
-        if (fields.size() != 4 || fields[0].empty())
+        if (fields.size() != 6 || fields[0].empty() || fields[5] == kCydHotspotInterface)
             continue;
 
         AccessPoint access_point;
@@ -93,6 +101,7 @@ std::vector<AccessPoint> parse_scan_output(const std::string &output)
             continue;
         access_point.security = fields[2];
         access_point.in_use = fields[3].find('*') != std::string::npos;
+        access_point.frequency_mhz = parse_frequency(fields[4]);
         upsert_access_point(access_points, std::move(access_point));
     }
     return access_points;
@@ -116,7 +125,7 @@ Status parse_device_status(const std::string &output)
             status.ethernet = true;
             continue;
         }
-        if (fields[1] != "wifi" || wifi_found)
+        if (fields[1] != "wifi" || wifi_found || fields[0] == kCydHotspotInterface)
             continue;
 
         wifi_found = true;

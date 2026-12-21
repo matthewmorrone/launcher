@@ -24,18 +24,50 @@ static void test_terse_fields_decode_escaped_delimiters()
 static void test_scan_deduplicates_by_decoded_ssid()
 {
     const auto access_points = cp0::network::parse_scan_output(
-        "office\\:east:31:WPA2: *\r\n"
-        "office\\:east:72:WPA2:  \n"
-        ":99:OPEN:  \n"
-        "junk:not-a-number:OPEN:  \n"
-        "too-high:101:OPEN:  \n"
-        "guest:54:OPEN:  \n");
+        "office\\:east:31:WPA2: *:2412 MHz:wlan0\r\n"
+        "office\\:east:72:WPA2:  :5180 MHz:wlan1\n"
+        ":99:OPEN:  :2412 MHz:wlan0\n"
+        "junk:not-a-number:OPEN:  :2412 MHz:wlan0\n"
+        "too-high:101:OPEN:  :2412 MHz:wlan0\n"
+        "guest:54:OPEN:  :2437 MHz:wlan0\n"
+        "odd:40:OPEN:  :unknown:wlan0\n");
 
-    assert(access_points.size() == 2);
+    assert(access_points.size() == 3);
     assert(access_points[0].ssid == "office:east");
     assert(access_points[0].signal == 72);
+    assert(access_points[0].frequency_mhz == 5180);
     assert(access_points[0].in_use);
     assert(access_points[1].ssid == "guest");
+    assert(access_points[1].frequency_mhz == 2437);
+    // An unreadable frequency must not hide the network.
+    assert(access_points[2].ssid == "odd");
+    assert(access_points[2].frequency_mhz == 0);
+}
+
+static void test_own_cyd_hotspot_is_not_a_network()
+{
+    const auto access_points = cp0::network::parse_scan_output(
+        "home:90:WPA2:*:2412 MHz:wlan0\n"
+        "\n"
+        "home:100:WPA2: :2412 MHz:cydap\n"
+        "cyd-link:0:WPA2:*:2412 MHz:cydap\n");
+    assert(access_points.size() == 1);
+    assert(access_points[0].ssid == "home");
+    assert(access_points[0].signal == 90);
+    assert(access_points[0].in_use);
+
+    const Status offline = cp0::network::parse_device_status(
+        "cydap:wifi:connected:cyd-link\n"
+        "wlan0:wifi:disconnected:\n");
+    assert(!offline.connected);
+    assert(offline.ssid.empty());
+
+    const Status online = cp0::network::parse_device_status(
+        "cydap:wifi:connected:cyd-link\n"
+        "wlan0:wifi:connected:home\n");
+    assert(online.connected);
+    assert(online.wifi_interface == "wlan0");
+    assert(online.ssid == "home");
 }
 
 static void test_device_status_preserves_network_semantics()
@@ -97,6 +129,7 @@ int main()
 {
     test_terse_fields_decode_escaped_delimiters();
     test_scan_deduplicates_by_decoded_ssid();
+    test_own_cyd_hotspot_is_not_a_network();
     test_device_status_preserves_network_semantics();
     test_named_profile_does_not_imply_connected();
     test_active_wifi_fills_signal_and_missing_ssid();

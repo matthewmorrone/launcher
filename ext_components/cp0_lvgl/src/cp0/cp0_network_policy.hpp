@@ -11,12 +11,17 @@
 
 namespace cp0::network {
 
+// The CYD mirror (cyd-ap.sh) runs the Zero's own hotspot on this interface.
+// It is not a connection to anything, so it never counts as a network.
+inline constexpr const char *kCydHotspotInterface = "cydap";
+
 struct AccessPoint
 {
     std::string ssid;
     int signal = 0;
     std::string security;
     bool in_use = false;
+    int frequency_mhz = 0;
 };
 
 struct Status
@@ -30,6 +35,7 @@ struct Status
 };
 
 std::vector<std::string> split_terse_fields(const std::string &line);
+// Expects nmcli fields SSID,SIGNAL,SECURITY,IN-USE,FREQ,DEVICE.
 std::vector<AccessPoint> parse_scan_output(const std::string &output);
 Status parse_device_status(const std::string &output);
 void apply_active_wifi(const std::string &output, Status &status);

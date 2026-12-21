@@ -67,7 +67,7 @@ int cp0_process_commands::capture_argv_with_timeout(
         ++commands.deletions;
         commands.operations.push_back("delete-target");
         return commands.deletion_result;
-    } else if (args == std::vector<std::string>{"nmcli", "-t", "-f", "IN-USE,SIGNAL,SSID", "dev", "wifi", "list", "--rescan", "no"}) {
+    } else if (args == std::vector<std::string>{"nmcli", "-t", "-f", "IN-USE,SIGNAL,SSID", "dev", "wifi", "list", "ifname", "wlan0", "--rescan", "no"}) {
         output = "*:70:NewNetwork\n";
     } else if (args == std::vector<std::string>{"ip", "-4", "-o", "addr", "show", "wlan0"}) {
         output = "3: wlan0 inet 192.168.1.42/24\n";
