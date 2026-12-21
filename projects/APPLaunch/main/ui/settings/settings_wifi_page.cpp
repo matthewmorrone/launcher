@@ -34,6 +34,7 @@ public:
         std::string security;
         int signal  = 0;
         int frequency_mhz = 0;
+        int other_frequency_mhz = 0;
         bool in_use = false;
         bool saved  = false;
     };
@@ -122,6 +123,7 @@ public:
             access_point.security = bounded_string(source.security);
             access_point.signal   = source.signal;
             access_point.frequency_mhz = source.frequency_mhz;
+            access_point.other_frequency_mhz = source.other_frequency_mhz;
             access_point.in_use   = source.in_use != 0;
             access_point.saved    = source.saved != 0;
             if (!access_point.ssid.empty()) access_points.push_back(std::move(access_point));
@@ -336,7 +338,7 @@ void LvSettingWifiScanPage3::create_ui(lv_obj_t *parent){
 
         create_label(ComponensObj, "SSID", 8, 18, 0x888888, settings_fonts::sans(10));
         create_label(ComponensObj, "Security", 180, 18, 0x888888, settings_fonts::sans(10));
-        create_label(ComponensObj, "dBm", 275, 18, 0x888888, settings_fonts::sans(10));
+        create_label(ComponensObj, "Signal", 275, 18, 0x888888, settings_fonts::sans(10));
 
         for (int index = 0; index < metric(LayoutMetric::VisibleRows); ++index) {
             auto &row   = rows_[index];
@@ -946,10 +948,11 @@ void LvSettingWifiScanPage3::render(){
             std::string ssid         = access_point.ssid;
             if (access_point.saved) ssid += " *";
             set_row_text(row.ssid, ssid);
-            set_row_text(row.band, access_point.frequency_mhz >= 5925 ? "6 GHz" : access_point.frequency_mhz >= 4900 ? "5 GHz" : access_point.frequency_mhz >= 2400 ? "2.4" : "?");
+            set_row_text(row.band, access_point.other_frequency_mhz ? "2.4+5" : access_point.frequency_mhz >= 5925 ? "6 GHz" : access_point.frequency_mhz >= 4900 ? "5 GHz" : access_point.frequency_mhz >= 2400 ? "2.4" : "?");
             set_row_text(row.security, access_point.security.empty() ? "Open" : access_point.security);
             char signal[16];
-            std::snprintf(signal, sizeof(signal), "%d dBm", access_point.signal);
+            // nmcli gives a percentage, the C5 gives dBm.
+            std::snprintf(signal, sizeof(signal), access_point.signal < 0 ? "%d dBm" : "%d%%", access_point.signal);
             set_row_text(row.signal, signal);
 
             if (row.ssid) lv_obj_set_style_text_color(row.ssid, lv_color_hex(color), LV_PART_MAIN);
@@ -1507,7 +1510,7 @@ void LvSettingWifiScanPage3::activate_selected(){
             create_label(details_panel_,access_point.ssid.c_str(),4,3,0xFFFFFF,settings_fonts::sans(14));
             const std::string address="IP: "+wifi_data_->status.ip;
             create_label(details_panel_,address.c_str(),4,32,0x79DFBA,settings_fonts::sans(12));
-            const std::string band=std::string(access_point.frequency_mhz>=4900?"5 GHz":"2.4 GHz")+" / "+access_point.security;
+            const std::string band=std::string(access_point.other_frequency_mhz?"2.4 + 5 GHz":access_point.frequency_mhz>=4900?"5 GHz":"2.4 GHz")+" / "+access_point.security;
             create_label(details_panel_,band.c_str(),4,58,0xCCCCCC,settings_fonts::sans(12));
             create_label(details_panel_,"ESC: Back",4,105,0xAAAAAA,settings_fonts::sans(10));
             return;

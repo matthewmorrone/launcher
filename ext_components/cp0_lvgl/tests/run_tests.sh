@@ -220,6 +220,11 @@ trap 'rm -f "$binary" "$esc_state_object"' EXIT HUP INT TERM
 
 "${CXX:-c++}" -std=c++17 -Wall -Wextra -Werror \
     -I"$root/include" -I"$root/src" \
+    "$root/tests/test_bridge_wifi.cpp" -o "$binary"
+"$binary"
+
+"${CXX:-c++}" -std=c++17 -Wall -Wextra -Werror \
+    -I"$root/include" -I"$root/src" \
     "$root/src/cp0_network_api_contract.cpp" \
     "$root/tests/test_network_api_contract.cpp" -o "$binary"
 "$binary"

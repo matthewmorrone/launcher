@@ -39,6 +39,7 @@ typedef struct {
     int in_use;
     int saved;
     int frequency_mhz;
+    int other_frequency_mhz; /* The other band this network is also on, 0 if none */
 } cp0_wifi_ap_t;
 
 typedef struct {

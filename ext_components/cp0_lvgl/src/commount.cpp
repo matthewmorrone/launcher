@@ -13,7 +13,9 @@
 #include "cp0_sync_signal.hpp"
 #include "lvgl/lvgl.h"
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
+#include <cstring>
 #include <atomic>
 #include <thread>
 #include <string>
@@ -78,9 +80,24 @@ extern "C" int cp0_wifi_connect(const char *ssid, const char *password)
 {
     if (!ssid || !ssid[0])
         return -1;
-    if (bridge_wifi::available(ssid) && bridge_wifi::connect(ssid,password?password:"")==0) return 0;
-    return password && password[0] ? wifi_command({"Connect", ssid, password})
-                                   : wifi_command({"Connect", ssid});
+    const bool with_password = password && password[0];
+    if (bridge_wifi::available(ssid)) {
+        const int result = bridge_wifi::connect(ssid, with_password ? password : "");
+        if (result == 0) return 0;
+        // Trying again on the built-in Wi-Fi would drop its connection to this
+        // same network and delete the password that works.
+        cp0_wifi_status_t status{};
+        if (cp0_wifi_status_read(&status) == 0 && status.connected && status.ip[0] && !std::strcmp(status.ssid, ssid))
+            return with_password ? result : 0;
+    }
+    const int result = with_password ? wifi_command({"Connect", ssid, password})
+                                     : wifi_command({"Connect", ssid});
+    // The C5 follows the built-in Wi-Fi within a few seconds. Until then the
+    // status would still name the network the C5 is leaving.
+    std::string active, ip;
+    for (int i = 0; result == 0 && i < 50 && bridge_wifi::active(active, ip) && active != ssid; ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    return result;
 }
 
 extern "C" int cp0_wifi_connect_hidden(const char *ssid, const char *password)
