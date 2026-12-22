@@ -180,6 +180,16 @@ int main()
     assert(launcher_media_controls::adjust_brightness(10) == 100);
     assert(backlight_value == 255);
 
+    // An exact level from the web page is applied and saved.
+    assert(launcher_media_controls::set_brightness(40) == 40);
+    assert(backlight_value == 102);
+    assert(configured_brightness == 102);
+    // While the screen is off nothing changes, so it cannot light up.
+    backlight_value = 0;
+    assert(launcher_media_controls::set_brightness(80) == 0);
+    assert(backlight_value == 0);
+    assert(configured_brightness == 102);
+
     // Screen-off suspends the panel without touching the persisted brightness.
     backlight_value = 178;
     configured_brightness = 178;

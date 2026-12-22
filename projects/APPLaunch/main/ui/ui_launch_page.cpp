@@ -151,6 +151,7 @@ UILaunchPage::~UILaunchPage()
     startup_sound_state_->alive.store(false);
     *carousel_alive_ = false;
     navigation_.cancel_navigation();
+    columns_view_.reset();
     if (carousel_container_) {
         lv_obj_remove_event_cb_with_user_data(
             carousel_container_, UILaunchPage::on_owned_obj_deleted, this);
@@ -307,10 +308,58 @@ void UILaunchPage::fill_left_entering_slot(lv_obj_t *panel, lv_obj_t *label)
         update_carousel_item(panel, label, item->Name.c_str(), item->Icon);
 }
 
+void UILaunchPage::set_columns_mode(bool enabled)
+{
+    if (enabled == static_cast<bool>(columns_view_) || !launch_ || !content_container()) return;
+    cancel_switch_animation();
+    shine_.clear();
+    if (enabled)
+        columns_view_ = std::make_unique<LauncherColumnsView>(
+            content_container(), launch_->columns(), home_icon_pool_, on_app_clicked, this);
+    else
+        columns_view_.reset();
+    if (!carousel_container_) return;
+    if (enabled) lv_obj_add_flag(carousel_container_, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_remove_flag(carousel_container_, LV_OBJ_FLAG_HIDDEN);
+}
+
+void UILaunchPage::show_column_move(launcher_columns::Move move, int direction)
+{
+    if (columns_view_) columns_view_->show_column_move(move, direction);
+}
+
+void UILaunchPage::show_row_move(launcher_columns::Move move, int direction)
+{
+    if (columns_view_) columns_view_->show_row_move(move, direction);
+}
+
+void UILaunchPage::refresh_shine()
+{
+    shine_.clear();
+    if (columns_view_) {
+        columns_view_->refresh_shine();
+        return;
+    }
+    // A running switch calls this again once the icons have settled.
+    if (!launch_ || !carousel_container_ || !navigation_.keyboard_navigation_enabled()) return;
+    std::vector<lv_obj_t *> images;
+    for (size_t slot = kCardLeft; slot <= kCardRight; ++slot) {
+        if (!launch_->shines(launch_->carousel_slot_app(slot))) continue;
+        lv_obj_t *clip = panel(slot) ? lv_obj_get_child(panel(slot), 0) : nullptr;
+        lv_obj_t *image = clip ? lv_obj_get_child(clip, 0) : nullptr;
+        if (image && lv_obj_check_type(image, &lv_image_class)) images.push_back(image);
+    }
+    shine_.show(images);
+}
+
 void UILaunchPage::refresh_carousel()
 {
     if (!launch_)
         return;
+    if (columns_view_) {
+        columns_view_->show_selection();
+        return;
+    }
 
     if (folder_path_label_) lv_label_set_text(folder_path_label_, launch_->folder_title());
 
@@ -322,10 +371,12 @@ void UILaunchPage::refresh_carousel()
         else
             update_carousel_slot(slot, "", {});
     }
+    refresh_shine();
 }
 
 void UILaunchPage::reload_home_icons(const std::vector<std::string> &icon_paths)
 {
+    shine_.clear();
     HomeIconBufferPool replacement;
     replacement.rebuild(icon_paths);
     home_icon_pool_.swap(replacement);
@@ -333,14 +384,19 @@ void UILaunchPage::reload_home_icons(const std::vector<std::string> &icon_paths)
     // Keep the old pool alive until every image widget no longer references it.
     for (size_t slot = 0; slot < launcher_carousel_layout::kPanelCount; ++slot)
         set_panel_icon(panel(slot), {});
+    if (columns_view_) {
+        columns_view_->reload();
+        return;
+    }
     set_page_slider_range(icon_paths.size(), launch_ ? launch_->current_app_index() : 0);
     refresh_carousel();
 }
 
 void UILaunchPage::launch_selected_app()
 {
-    if (launch_ && navigation_.keyboard_navigation_enabled())
-        launch_->launch_app();
+    if (!launch_ || !navigation_.keyboard_navigation_enabled()) return;
+    if (launch_->carrying()) launch_->put_down_app();
+    else launch_->launch_app();
 }
 
 void UILaunchPage::finish_switch_animation()
@@ -373,7 +429,7 @@ void UILaunchPage::finish_switch_animation()
          i < launcher_carousel_layout::kElementCount; ++i) {
         lv_obj_set_style_text_font(carousel_elements_[i], launcher_fonts().get("Montserrat-Bold.ttf", 16, LV_FREETYPE_FONT_STYLE_BOLD), LV_PART_MAIN | LV_STATE_DEFAULT);
     }
-
+    refresh_shine();
 }
 
 void UILaunchPage::cancel_switch_animation()
@@ -396,6 +452,7 @@ void UILaunchPage::switch_right()
     if (!navigation_.begin_navigation(LauncherNavigationDirection::PREVIOUS))
         return;
     active_navigation_moves_next_ = false;
+    shine_.clear();
 
     lv_obj_clear_flag(carousel_elements_[0], LV_OBJ_FLAG_HIDDEN);
 
@@ -436,6 +493,7 @@ void UILaunchPage::switch_left()
     if (!navigation_.begin_navigation(LauncherNavigationDirection::NEXT))
         return;
     active_navigation_moves_next_ = true;
+    shine_.clear();
 
     lv_obj_clear_flag(carousel_elements_[4], LV_OBJ_FLAG_HIDDEN);
 

@@ -17,6 +17,10 @@ int adjust_volume(int delta_percent);
 int adjust_brightness(int delta_percent);
 bool toggle_mute();
 
+// Set and save an exact brightness. Returns the percent now in effect, or 0
+// while the screen is off (waking it would undo the change).
+int set_brightness(int percent);
+
 int suspend_audio();
 void restore_audio(int previous_mute);
 

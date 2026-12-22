@@ -187,6 +187,13 @@ int adjust_brightness(int delta_percent)
     return write_brightness(current, target);
 }
 
+int set_brightness(int percent)
+{
+    std::lock_guard<std::mutex> operation_lock(brightness_control::operation_mutex());
+    if (read_backlight_raw(backlight_max()) <= 0) return 0;
+    return write_brightness(read_brightness(), percent);
+}
+
 bool toggle_mute()
 {
     const bool previous = model.muted();

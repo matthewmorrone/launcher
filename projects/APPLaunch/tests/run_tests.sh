@@ -297,3 +297,23 @@ ${CXX:-g++} -std=c++17 -fno-access-control -pthread \
     "$test_root/bluetooth_ui/test_bluetooth_ui.cpp" \
     "$@" -lm $sdl_libs -o "$bluetooth_build_dir/test_bluetooth_ui"
 "$bluetooth_build_dir/test_bluetooth_ui"
+${CXX:-g++} -std=c++17 -Wall -Wextra -Werror \
+    -I"$test_root/../main/ui" \
+    "$test_root/test_launcher_columns_model.cpp" \
+    -o "$build_dir/test_launcher_columns_model"
+"$build_dir/test_launcher_columns_model"
+${CXX:-g++} -std=c++17 -Wall -Wextra -Werror \
+    -I"$test_root/../main/ui" \
+    "$test_root/test_remote_setting.cpp" \
+    -o "$build_dir/test_remote_setting"
+"$build_dir/test_remote_setting"
+${CXX:-g++} -std=c++17 -Wall -Wextra -Werror \
+    -I"$test_root/../main/ui" \
+    "$test_root/test_new_apps.cpp" \
+    -o "$build_dir/test_new_apps"
+"$build_dir/test_new_apps"
+${CXX:-g++} -std=c++17 -Wall -Wextra -Werror \
+    -I"$test_root/../main/ui" \
+    "$test_root/test_app_removal.cpp" "$test_root/../main/ui/command_runner.cpp" \
+    -o "$build_dir/test_app_removal"
+"$build_dir/test_app_removal"

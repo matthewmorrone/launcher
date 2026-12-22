@@ -80,7 +80,17 @@ void UILaunchPage::handle_home_key(lv_event_t *event)
                                    KBD_MOD_LOGO | KBD_MOD_FN;
     const uint32_t mods = elm->mods & modifiers;
     const uint32_t key = elm->key_code;
-    if (elm->key_state == KBD_KEY_PRESSED && launch_ &&
+    const bool carrying = launch_ && launch_->carrying();
+    if (elm->key_state == KBD_KEY_PRESSED && launch_ && key == KEY_G && mods == 0 &&
+        launch_->columns_mode()) {
+        /* G = grab: pick up the selected app and put it down again. */
+        audio_play_switch();
+        if (carrying) launch_->put_down_app();
+        else launch_->pick_up_app();
+        return;
+    }
+    /* Other shortcuts wait until the app is put down. */
+    if (elm->key_state == KBD_KEY_PRESSED && launch_ && !carrying &&
         navigation_.keyboard_navigation_enabled()) {
         if (key == KEY_M && mods == 0) {
             /* M = monitor: open the System screen (the top-bar RAM readout). */
@@ -90,6 +100,22 @@ void UILaunchPage::handle_home_key(lv_event_t *event)
         }
         if (key == KEY_E && mods == 0) {
             launch_->edit_selected_folder();
+            return;
+        }
+        if (key == KEY_E && mods == KBD_MOD_SHIFT) {
+            /* In the column layout E edits the app, so Shift+E edits its folder. */
+            launch_->edit_current_column();
+            return;
+        }
+        if ((key == KEY_D || key == KEY_DELETE) && mods == 0) {
+            /* D = delete: hide or uninstall the selected app. */
+            launch_->remove_selected_app();
+            return;
+        }
+        if (key == KEY_V && mods == 0) {
+            /* V = view: switch between the carousel and one column per folder. */
+            audio_play_switch();
+            launch_->toggle_columns_mode();
             return;
         }
         if (key >= KEY_F1 && key <= KEY_F10 && (mods == 0 || mods == KBD_MOD_FN)) {
@@ -112,6 +138,19 @@ void UILaunchPage::handle_home_key(lv_event_t *event)
 
     if (elm->key_state)
     {
+        if (launch_ && launch_->columns_mode())
+        {
+            const bool column = code == KEY_LEFT || code == KEY_RIGHT;
+            if (column || code == KEY_UP || code == KEY_DOWN)
+            {
+                const int direction = code == KEY_RIGHT || code == KEY_DOWN ? 1 : -1;
+                audio_play_switch();
+                if (carrying) launch_->carry_app(column, direction);
+                else if (column) launch_->move_column(direction);
+                else launch_->move_row(direction);
+            }
+            return;
+        }
         switch (code)
         {
         case KEY_UP:
@@ -161,7 +200,7 @@ void UILaunchPage::handle_home_key(lv_event_t *event)
     else if ((code == KEY_ESC || code == KEY_BACKSPACE) && launch_ &&
              navigation_.keyboard_navigation_enabled())
     {
-        launch_->leave_folder();
+        if (!launch_->cancel_carry()) launch_->leave_folder();
     }
     else if (code == KEY_ENTER)
     {

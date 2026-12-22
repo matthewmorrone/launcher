@@ -30,6 +30,7 @@
 #include "settings_tree_types.hpp"
 #include "settings_extport.hpp"
 #include "../model/setup_value_policy.hpp"
+#include "../home_layout_setting.hpp"
 
 #include <atomic>
 #include <charconv>
@@ -56,6 +57,15 @@ void preference_toggle(int cmd, void *data, const char *name) {
 void keypress_sound_api(int cmd, void *data) { preference_toggle(cmd, data, "keypress-sounds"); }
 void status_leds_api(int cmd, void *data) { preference_toggle(cmd, data, "status-leds"); }
 void motion_wake_api(int cmd, void *data) { preference_toggle(cmd, data, "wake-on-move"); }
+
+// Home picks the change up when Settings closes.
+void home_columns_api(int cmd, void *data)
+{
+    if (cmd == SettingApiReadFlag && data) *static_cast<bool *>(data) = home_columns_enabled();
+    else if (cmd == SettingApiReadFlagTimeStart && data)
+        std::get<0>(*static_cast<SettingApiReadFlagTimeStartData *>(data)) = home_columns_enabled();
+    else if (cmd == SettingApiActivate) set_home_columns_enabled(!home_columns_enabled());
+}
 
 bool wifi_power_state   = false;
 bool wifi_power_pending = false;
@@ -642,6 +652,7 @@ void UISettingTreePage::create_page_detail()
             mode_tree.append_child(dark_time, SettingEntry{"1 min"});
             mode_tree.append_child(dark_time, SettingEntry{"5 min"});
         }
+        mode_tree.append_child(screen, SettingEntry{"Folder columns", home_columns_api, true});
         mode_tree.append_child(screen, SettingEntry{"Wake on move", motion_wake_api, true});
         mode_tree.append_child(screen, SettingEntry{"Status LED", status_leds_api, true});
     }

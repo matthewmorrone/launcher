@@ -22,15 +22,67 @@ inline std::string rename(launcher_layout::Layout &layout, const std::string &ol
     for (auto &entry : layout.icons) if (entry.first == old) entry.first = name;
     return {};
 }
-inline bool move(launcher_layout::Layout &layout, const std::string &name, int direction)
+// past_apps: skip over loose home apps, for the layout where only folders have
+// a visible order.
+inline bool move(launcher_layout::Layout &layout, const std::string &name, int direction,
+                 bool past_apps = false)
 {
     for (std::size_t i = 0; i < layout.home.size(); ++i) {
         if (!layout.home[i].folder || layout.home[i].name != name) continue;
         if ((direction < 0 && i == 0) || (direction > 0 && i + 1 == layout.home.size())) return false;
-        std::swap(layout.home[i], layout.home[direction < 0 ? i - 1 : i + 1]);
+        std::size_t target = direction < 0 ? i - 1 : i + 1;
+        while (past_apps && !layout.home[target].folder) {
+            if ((direction < 0 && target == 0) || (direction > 0 && target + 1 == layout.home.size()))
+                return false;
+            target = direction < 0 ? target - 1 : target + 1;
+        }
+        std::swap(layout.home[i], layout.home[target]);
         return true;
     }
     return false;
+}
+// Writes a whole arrangement into the layout: the home items as shown now, the
+// apps of each folder, and the apps in no folder, each in order. Names the
+// layout knows but that are not shown (hidden or uninstalled) keep their folder.
+inline void arrange(launcher_layout::Layout &layout, std::vector<launcher_layout::HomeItem> home,
+                    const std::vector<std::pair<std::string, std::vector<std::string>>> &folders,
+                    const std::vector<std::string> &loose)
+{
+    std::set<std::string> shown(loose.begin(), loose.end());
+    for (const auto &folder : folders) shown.insert(folder.second.begin(), folder.second.end());
+    const auto is_shown = [&shown](const std::string &name) { return shown.count(name) > 0; };
+    for (auto &entry : layout.folders)
+        entry.second.erase(std::remove_if(entry.second.begin(), entry.second.end(), is_shown),
+                           entry.second.end());
+    for (const auto &folder : folders) {
+        auto &names = layout.folder_mut(folder.first);
+        names.insert(names.begin(), folder.second.begin(), folder.second.end());
+    }
+
+    // The carousel mixes apps and folders, so every folder keeps its place there.
+    const auto find_app = [&home](const std::string &name) {
+        return std::find_if(home.begin(), home.end(),
+                            [&name](const auto &item) { return !item.folder && item.name == name; });
+    };
+    home.erase(std::remove_if(home.begin(), home.end(), [&loose](const auto &item) {
+        return !item.folder && std::find(loose.begin(), loose.end(), item.name) == loose.end();
+    }), home.end());
+    for (std::size_t i = 0; i < loose.size(); ++i) {
+        if (find_app(loose[i]) != home.end()) continue;
+        auto place = i ? std::next(find_app(loose[i - 1])) : home.begin();
+        home.insert(place, {false, loose[i]});
+    }
+    std::size_t next = 0;
+    for (auto &item : home)
+        if (!item.folder) item.name = loose[next++];
+    for (const auto &item : layout.home) {
+        if (!item.folder && is_shown(item.name)) continue;
+        const bool present = std::any_of(home.begin(), home.end(), [&item](const auto &other) {
+            return other.folder == item.folder && other.name == item.name;
+        });
+        if (!present) home.push_back(item);
+    }
+    layout.home = std::move(home);
 }
 inline std::string save(const launcher_layout::Layout &layout)
 {

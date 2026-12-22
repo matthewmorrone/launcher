@@ -14,11 +14,14 @@
 #include "model/launcher_navigation_model.hpp"
 #include "model/launcher_folder_model.hpp"
 #include "model/launcher_layout.hpp"
+#include "model/launcher_columns_model.hpp"
+#include "model/new_apps.hpp"
 #include "terminal_help_factory.hpp"
 
 #include <cstddef>
 #include <functional>
 #include <list>
+#include <map>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -43,6 +46,7 @@ struct app
     std::string Icon;
     std::string BaseIcon;
     std::string Exec;
+    std::string File; // its .desktop file, if it has one
     std::function<void(Launch *)> launch;
 
     app(std::string name, std::string icon, std::string exec, bool terminal);
@@ -74,7 +78,24 @@ public:
     void launch_app();
     bool leave_folder();
     void edit_selected_folder();
+    /* Folder columns: the alternative home layout (see home_layout_setting.hpp). */
+    bool columns_mode() const { return columns_mode_; }
+    const launcher_columns::Model &columns() const { return columns_; }
+    void move_column(int direction);
+    void move_row(int direction);
+    void toggle_columns_mode();
+    // Newly installed and not opened yet; for a folder, whether it holds such an app.
+    bool shines(const app *item) const;
+    void edit_current_column();
+    // Moving an app by hand in the folder columns.
+    bool carrying() const { return columns_.holding(); }
+    void pick_up_app();
+    void carry_app(bool to_column, int direction);
+    void put_down_app();
+    bool cancel_carry();
     void edit_selected_app(const app &target);
+    // Offers to hide or uninstall the selected app.
+    void remove_selected_app();
     const char *folder_title() const;
     void launch_shortcut(unsigned slot);
     /* Launch an app of the current list by its display name (e.g. "System"). */
@@ -96,7 +117,15 @@ private:
     void applications_load();
     void rebuild_folder_view();
     void open_folder(const std::string &folder);
+    void edit_folder(const std::string &title);
+    void rebuild_columns(const std::function<std::vector<const app *>(const std::string &)> &folder_apps);
+    void apply_home_layout();
+    void update_new_apps();
+    void mark_opened(const app &item);
+    const app *selected_app() const;
     void write_apps_dump() const;
+    void write_features() const;
+    void apply_remote_setting(const std::string &arg);
     static void layout_timer_cb(lv_timer_t *timer);
     static void command_timer_cb(lv_timer_t *timer);
     void run_command(const std::string &line);
@@ -122,6 +151,10 @@ private:
     std::list<app> folder_entries_;
     std::vector<const app *> visible_apps_;
     std::string folder_;
+    launcher_columns::Model columns_;
+    bool columns_mode_ = false;
+    NewApps new_apps_{launcher_layout::config_dir() + "/known-apps.txt"};
+    std::map<std::string, std::vector<std::string>> folder_contents_;
     std::string layout_stamp_;
     lv_timer_t *layout_timer_ = nullptr;
     lv_timer_t *command_timer_ = nullptr;

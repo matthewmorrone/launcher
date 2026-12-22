@@ -7,6 +7,7 @@
 #pragma once
 
 #include "home_icon_buffer_pool.hpp"
+#include "launcher_columns_view.hpp"
 #include "launcher_ui_app_page.hpp"
 #include "model/launcher_navigation_model.hpp"
 #include "model/launcher_startup_contract.hpp"
@@ -56,6 +57,13 @@ public:
     void update_carousel_item(lv_obj_t *panel, lv_obj_t *label, const char *title,
                               const std::string &icon);
     void launch_selected_app();
+
+    // Swaps the carousel for one column per folder, and back.
+    void set_columns_mode(bool enabled);
+    void show_column_move(launcher_columns::Move move, int direction);
+    void show_row_move(launcher_columns::Move move, int direction);
+    // Puts the shine on newly installed apps that are on screen.
+    void refresh_shine();
 
 protected:
     std::array<lv_obj_t *, kLauncherCarouselElementCount> carousel_elements_ = {};
@@ -134,9 +142,11 @@ private:
     LauncherStartupGeneration startup_sound_generation_;
     LauncherStartupGeneration startup_delay_generation_;
     HomeIconBufferPool home_icon_pool_;
+    std::unique_ptr<LauncherColumnsView> columns_view_; // uses home_icon_pool_
     std::shared_ptr<StartupSoundAsyncState> startup_sound_state_ =
         std::make_shared<StartupSoundAsyncState>();
     std::shared_ptr<bool> carousel_alive_ = std::make_shared<bool>(true);
     bool home_key_registered_ = false;
     bool active_navigation_moves_next_ = false;
+    IconShine shine_;
 };

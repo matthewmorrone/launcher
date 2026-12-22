@@ -20,11 +20,16 @@
 #include "sample_log.h"
 #include "launcher_platform.hpp"
 #include "launcher_toast.h"
+#include "home_layout_setting.hpp"
 #include "launcher_folder_editor.hpp"
+#include "launcher_remove_dialog.hpp"
+#include "launcher_media_controls.h"
 #include "model/folder_edit_model.hpp"
+#include "model/remote_setting.hpp"
 #include <filesystem>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <exception>
 #include <fstream>
@@ -55,8 +60,12 @@ void Launch::bind_ui()
     launcher_app_registry_set_changed_callback(app_registry_changed_cb, this);
     rebuild_builtin_apps();
     applications_load();
+    update_new_apps();
+    columns_mode_ = home_columns_enabled();
     rebuild_folder_view();
     write_apps_dump();
+    write_features();
+    if (auto page = launch_page_.lock()) page->set_columns_mode(columns_mode_);
     reload_home_icons();
 
     app_directory_watcher_.start([this] { applications_reload(); });
@@ -68,7 +77,7 @@ void Launch::bind_ui()
 
 void Launch::launch_app()
 {
-    launch_app(app_at_index(current_app));
+    launch_app(selected_app());
 }
 
 std::string Launch::shortcut_app(unsigned slot)
@@ -118,6 +127,8 @@ void Launch::launch_app(const app *selected)
 {
     if (!selected) return;
 
+    cancel_carry();
+    mark_opened(*selected);
     try {
         selected->launch(this);
     } catch (const std::exception &error) {
@@ -138,6 +149,7 @@ void Launch::lv_go_back_home(void *arg) noexcept
         ui_screensaver_set_esc_sleep_enabled(1);
         SLOGI("[HOME] lv_go_back_home executing (page=%p)", self->app_Page.get());
         lv_timer_enable(true);
+        self->apply_home_layout();
         if (auto page = self->launch_page_.lock()) page->show_home_screen();
         lv_refr_now(nullptr);
         self->app_Page.reset();
@@ -296,9 +308,14 @@ void Launch::reload_home_icons()
     if (normalized >= 0) current_app = normalized;
 
     std::vector<std::string> icon_paths;
-    icon_paths.reserve(visible_apps_.size());
-    for (const app *item : visible_apps_)
-        icon_paths.push_back(item->Icon);
+    if (columns_mode_) {
+        for (const auto &column : columns_.columns())
+            for (const auto &entry : column.apps) icon_paths.push_back(entry.icon);
+    } else {
+        icon_paths.reserve(visible_apps_.size());
+        for (const app *item : visible_apps_)
+            icon_paths.push_back(item->Icon);
+    }
     if (auto page = launch_page_.lock()) page->reload_home_icons(icon_paths);
 }
 
@@ -308,6 +325,7 @@ void Launch::applications_reload()
     const std::string selected_name = selected ? selected->Name : "";
     rebuild_builtin_apps();
     applications_load();
+    update_new_apps();
     rebuild_folder_view();
     write_apps_dump();
     for (std::size_t i = 0; i < visible_apps_.size(); ++i)
@@ -381,6 +399,26 @@ void Launch::rebuild_folder_view()
         placed.emplace_back(&item, std::move(title));
     }
 
+    // The apps of one folder: the order saved in the layout first, then the rest.
+    auto folder_apps = [&](const std::string &title) {
+        std::vector<const app *> apps;
+        std::set<const app *> used;
+        if (const auto *names = layout.folder(title))
+            for (const auto &name : *names)
+                for (const auto &entry : placed)
+                    if (entry.second == title && entry.first->Name == name) {
+                        if (used.insert(entry.first).second) apps.push_back(entry.first);
+                        break;
+                    }
+        for (const auto &entry : placed)
+            if (entry.second == title && used.insert(entry.first).second) apps.push_back(entry.first);
+        return apps;
+    };
+
+    folder_contents_.clear();
+    for (const auto &entry : placed)
+        if (!entry.second.empty()) folder_contents_[entry.second].push_back(entry.first->Name);
+
     visible_apps_.clear();
     if (folder_.empty()) {
         std::set<std::string> used;
@@ -411,24 +449,180 @@ void Launch::rebuild_folder_view()
         for (const auto &definition : launcher_folders::definitions) add_folder(definition.title);
         for (const auto &entry : layout.folders) add_folder(entry.first);
         for (const auto &entry : placed) add_folder(entry.second);
+        if (columns_mode_) rebuild_columns(folder_apps);
     } else {
         visible_apps_.push_back(&folder_entries_.front());
-        std::set<const app *> used;
-        if (const auto *names = layout.folder(folder_))
-            for (const auto &name : *names)
-                for (const auto &entry : placed)
-                    if (entry.second == folder_ && entry.first->Name == name) {
-                        if (used.insert(entry.first).second) visible_apps_.push_back(entry.first);
-                        break;
-                    }
-        for (const auto &entry : placed)
-            if (entry.second == folder_ && used.insert(entry.first).second) visible_apps_.push_back(entry.first);
+        for (const app *item : folder_apps(folder_)) visible_apps_.push_back(item);
         if (visible_apps_.size() == 1) {
             folder_.clear();
             current_app = root_selection_;
             rebuild_folder_view();
         }
     }
+}
+
+// Columns follow the home order: loose home apps first, then one per folder.
+void Launch::rebuild_columns(
+    const std::function<std::vector<const app *>(const std::string &)> &folder_apps)
+{
+    auto column = [this](const std::string &title, const std::vector<const app *> &apps) {
+        launcher_columns::Column result;
+        result.title = title;
+        for (const app *item : apps)
+            result.apps.push_back({item->Name, item->Icon, item, new_apps_.is_new(item->Name)});
+        return result;
+    };
+    std::vector<const app *> loose;
+    std::vector<launcher_columns::Column> columns(1);
+    for (const app *item : visible_apps_) {
+        const bool is_folder = std::any_of(folder_entries_.begin(), folder_entries_.end(),
+                                           [&](const app &entry) { return &entry == item; });
+        if (is_folder) columns.push_back(column(item->Name, folder_apps(item->Name)));
+        else loose.push_back(item);
+    }
+    columns.front() = column("Home", loose);
+    columns.front().loose = true;
+    columns_.set_columns(std::move(columns));
+}
+
+void Launch::update_new_apps()
+{
+    std::vector<std::string> names;
+    for (const auto &item : app_list) names.push_back(item.Name);
+    // If the folder of installed apps could not be read only the built-in ones
+    // are left; that must not make every app look new next time.
+    if (std::all_of(app_list.begin(), app_list.end(), [](const app &item) { return item.Exec.empty(); }))
+        return;
+    new_apps_.update(names, std::chrono::duration_cast<std::chrono::seconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count());
+}
+
+bool Launch::shines(const app *item) const
+{
+    if (!item) return false;
+    const bool is_folder = std::any_of(folder_entries_.begin(), folder_entries_.end(),
+                                       [item](const app &entry) { return &entry == item; });
+    if (!is_folder) return new_apps_.is_new(item->Name);
+    const auto found = folder_contents_.find(item->Name);
+    return found != folder_contents_.end() &&
+        std::any_of(found->second.begin(), found->second.end(),
+                    [this](const std::string &name) { return new_apps_.is_new(name); });
+}
+
+void Launch::mark_opened(const app &item)
+{
+    for (const auto &entry : folder_entries_)
+        if (&entry == &item) return;
+    if (!new_apps_.opened(item.Name)) return;
+    columns_.clear_fresh(item.Name);
+    if (auto page = launch_page_.lock()) page->refresh_shine();
+}
+
+// Picks up the layout chosen here or in Settings and redraws home if it changed.
+void Launch::apply_home_layout()
+{
+    const bool enabled = home_columns_enabled();
+    if (enabled == columns_mode_) return;
+    cancel_carry();
+    columns_mode_ = enabled;
+    if (!folder_.empty()) {
+        folder_.clear();
+        current_app = root_selection_;
+    }
+    rebuild_folder_view();
+    if (auto page = launch_page_.lock()) page->set_columns_mode(columns_mode_);
+    reload_home_icons();
+}
+
+void Launch::toggle_columns_mode()
+{
+    if (!set_home_columns_enabled(!columns_mode_)) {
+        launcher_toast().show("Could not save the layout");
+        return;
+    }
+    apply_home_layout();
+}
+
+void Launch::move_column(int direction)
+{
+    const auto move = columns_.move_column(direction);
+    if (auto page = launch_page_.lock()) page->show_column_move(move, direction);
+}
+
+void Launch::move_row(int direction)
+{
+    const auto move = columns_.move_row(direction);
+    if (auto page = launch_page_.lock()) page->show_row_move(move, direction);
+}
+
+const app *Launch::selected_app() const
+{
+    if (!columns_mode_) return app_at_index(current_app);
+    const auto *entry = columns_.current();
+    return entry ? entry->item : nullptr;
+}
+
+void Launch::pick_up_app()
+{
+    if (!columns_mode_ || !columns_.pick_up()) return;
+    // Shown briefly, since it covers the folder names; the blue frame stays.
+    launcher_toast().show("Arrows move   Enter: drop   Esc: cancel");
+    refresh_home_carousel();
+}
+
+void Launch::carry_app(bool to_column, int direction)
+{
+    const auto move = to_column ? columns_.carry_column(direction) : columns_.carry_row(direction);
+    auto page = launch_page_.lock();
+    if (!page) return;
+    if (to_column) page->show_column_move(move, direction);
+    else page->show_row_move(move, direction);
+}
+
+void Launch::put_down_app()
+{
+    if (!carrying()) return;
+    // The layout is written before letting go, so a failed save can put the app back.
+    std::vector<std::pair<std::string, std::vector<std::string>>> folders;
+    std::vector<std::string> loose;
+    for (const auto &column : columns_.columns()) {
+        std::vector<std::string> names;
+        for (const auto &entry : column.apps) names.push_back(entry.name);
+        if (column.loose) loose = std::move(names);
+        else folders.emplace_back(column.title, std::move(names));
+    }
+    std::vector<launcher_layout::HomeItem> home;
+    for (const app *item : visible_apps_) {
+        const bool is_folder = std::any_of(folder_entries_.begin(), folder_entries_.end(),
+                                           [item](const app &entry) { return &entry == item; });
+        home.push_back({is_folder, item->Name});
+    }
+    if (columns_.carried_elsewhere()) {
+        auto layout = launcher_layout::load();
+        folder_edit::arrange(layout, std::move(home), folders, loose);
+        const std::string message = folder_edit::save(layout);
+        if (!message.empty()) {
+            cancel_carry();
+            launcher_toast().show(message.c_str()); // replaces "Not moved"
+            return;
+        }
+        const std::string done = "Moved to " + columns_.column(0)->title;
+        columns_.put_down();
+        rebuild_folder_view();
+        launcher_toast().show(done.c_str());
+    } else {
+        columns_.put_down();
+        launcher_toast().show("Not moved");
+    }
+    refresh_home_carousel();
+}
+
+bool Launch::cancel_carry()
+{
+    if (!columns_.cancel_carry()) return false;
+    launcher_toast().show("Not moved");
+    refresh_home_carousel();
+    return true;
 }
 
 void Launch::write_apps_dump() const
@@ -504,6 +698,10 @@ void Launch::run_command(const std::string &line)
             !volume ? LV_SYMBOL_TINT : pct == 0 ? LV_SYMBOL_MUTE : LV_SYMBOL_VOLUME_MAX, pct);
         return;
     }
+    if (verb == "set") {  // "KEY VALUE", from the web page
+        apply_remote_setting(arg);
+        return;
+    }
     if (verb == "home" && page_lifecycle_.state() != LauncherPageState::HOME) {
         if (app_Page && LVGL_RUN_FLAGE != 0) go_back_home();
         return;
@@ -527,8 +725,34 @@ void Launch::run_command(const std::string &line)
     }
 }
 
+void Launch::apply_remote_setting(const std::string &arg)
+{
+    remote_setting::Setting setting;
+    if (!remote_setting::parse(arg, setting)) return;
+    if (setting.key == "brightness") {
+        launcher_media_controls::set_brightness(setting.value);
+        return;
+    }
+    cp0_signal_config_api({"SetManyAndSave", setting.key, std::to_string(setting.value)}, nullptr);
+    // Away from home, the new layout is picked up on the way back.
+    if (setting.key == "home_columns" && page_lifecycle_.state() == LauncherPageState::HOME)
+        apply_home_layout();
+}
+
+// Tells the web page which commands this launcher understands.
+void Launch::write_features() const
+{
+    std::ofstream out(launcher_layout::config_dir() + "/launcher-features", std::ios::trunc);
+    out << "set\n";
+}
+
 void Launch::open_folder(const std::string &folder)
 {
+    if (columns_mode_) {
+        cancel_carry();
+        if (columns_.select_column(folder)) refresh_home_carousel();
+        return;
+    }
     root_selection_ = current_app;
     folder_ = folder;
     current_app = 1;
@@ -538,6 +762,12 @@ void Launch::open_folder(const std::string &folder)
 
 bool Launch::leave_folder()
 {
+    if (columns_mode_) {
+        cancel_carry();
+        if (!columns_.select_column(std::size_t{0})) return false;
+        refresh_home_carousel();
+        return true;
+    }
     if (folder_.empty()) return false;
     folder_.clear();
     current_app = root_selection_;
@@ -595,7 +825,7 @@ Launch::~Launch()
 
 void Launch::edit_selected_folder()
 {
-    const app *selected = app_at_index(current_app);
+    const app *selected = selected_app();
     std::string title;
     bool is_folder_target = false;
     if (selected) {
@@ -612,6 +842,23 @@ void Launch::edit_selected_folder()
     }
     if (title.empty()) title = folder_;
     if (title.empty()) return;
+    edit_folder(title);
+}
+
+void Launch::edit_current_column()
+{
+    const auto *column = columns_.column(0);
+    if (!columns_mode_ || !column) return;
+    // Home is not a folder, so it has nothing to rename or move.
+    for (auto it = folder_entries_.begin(); it != folder_entries_.end(); ++it)
+        if (it != folder_entries_.begin() && it->Name == column->title) {
+            edit_folder(column->title);
+            return;
+        }
+}
+
+void Launch::edit_folder(const std::string &title)
+{
     std::vector<std::pair<std::string, std::string>> icons{{"Default folder", ""}};
     std::set<std::string> seen;
     for (const auto &entry : app_list) {
@@ -665,12 +912,13 @@ void Launch::edit_selected_folder()
                 bool found = false;
                 for (auto &entry : layout.icons) if (entry.first == *folder) { entry.second = value; found = true; }
                 if (!found) layout.icons.emplace_back(*folder, value);
-            } else if (!folder_edit::move(layout, *folder, action == 2 ? -1 : 1)) {
+            } else if (!folder_edit::move(layout, *folder, action == 2 ? -1 : 1, columns_mode_)) {
                 return action == 2 ? "Already first in the list" : "Already last in the list";
             }
             const auto message = folder_edit::save(layout);
             if (!message.empty()) return message;
             if (folder_ == *folder) folder_ = renamed;
+            columns_.rename(*folder, renamed);
             *folder = renamed;
             applications_reload();
             return {};
@@ -706,6 +954,46 @@ void Launch::edit_selected_app(const app &target)
             applications_reload();
             return {};
         }, true, launcher_layout::load().app_icon(name));
+}
+
+void Launch::remove_selected_app()
+{
+    const app *selected = selected_app();
+    if (!selected) return;
+    for (const auto &entry : folder_entries_)
+        if (&entry == selected) {
+            launcher_toast().show("Select an app, not a folder");
+            return;
+        }
+    const std::string name = selected->Name;
+    if (launcher_layout::protected_app(name)) {
+        launcher_toast().show((name + " can't be removed").c_str());
+        return;
+    }
+    LauncherRemoveDialog::Actions actions;
+    actions.hide = [this, name]() -> std::string {
+        auto layout = launcher_layout::load();
+        layout.hidden.insert(name);
+        const std::string message = folder_edit::save(layout);
+        if (!message.empty()) return message;
+        applications_reload();
+        launcher_toast().show("Hidden. The web page can show it again");
+        return {};
+    };
+    actions.uninstalled = [this, name] {
+        applications_reload();
+        launcher_toast().show((name + " uninstalled").c_str());
+    };
+    // The package tools know files by their full path only.
+    std::error_code error;
+    auto applications = std::filesystem::canonical(launcher_platform::path("applications"), error);
+    std::string file;
+    if (!error && !selected->File.empty())
+        file = (applications / std::filesystem::path(selected->File).filename()).string();
+    folder_editor_.reset();
+    folder_editor_ = std::make_shared<LauncherRemoveDialog>(
+        name, selected->Icon, file,
+        (applications.parent_path() / "bin/M5CardputerZero-APPLaunch").string(), std::move(actions));
 }
 
 Launch::Launch() = default;
